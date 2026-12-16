@@ -29,8 +29,14 @@ export default function App() {
         },
         onTrackStarted: (track, participant) => {
           if (!participant?.local && track.kind === "audio" && audioRef.current) {
-            audioRef.current.srcObject = new MediaStream([track]);
-            audioRef.current.play().catch(() => {});
+            const audio = audioRef.current;
+            audio.srcObject = new MediaStream([track]);
+            audio.play().catch((playError) => {
+              console.error("Browser audio playback failed:", playError);
+              setError(
+                "The browser blocked assistant audio. Click Connect again or allow audio playback."
+              );
+            });
           }
         },
         onUserInput: (data) => {
@@ -58,6 +64,7 @@ export default function App() {
             msg?.data?.message ||
             msg?.message ||
             "Connection or bot error";
+          setStatus("disconnected");
           setError(errText);
         },
       },
