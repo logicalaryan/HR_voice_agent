@@ -1,0 +1,43 @@
+# Python virtual environments and installed packages
+**/.venv/
+**/venv/
+**/env/
+
+# Python cache and compiled files
+**/__pycache__/
+*.py[cod]
+*$py.class
+
+# Node.js installed packages and logs
+**/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Frontend build output
+**/dist/
+**/build/
+
+# Local environment files and secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local databases and generated runtime data
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+
+# Coverage and tool caches
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+htmlcov/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

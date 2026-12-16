@@ -1,0 +1,63 @@
+Errors found in the HR AI voice agent
+
+1. Database location setting may not work
+The app reads the database settings before it reads the .env file. If a custom database location is configured, the app may ignore it and use the default location instead.
+
+2. Documentation is outdated
+The documentation says the app uses Groq, but the code uses Deepgram and Gemini. This can confuse people when they install, configure, or fix the project.
+
+3. Interview details are not checked
+The app accepts any email address and any date or time text. It could save an invalid email or an unclear date such as "next Friday".
+
+4. Candidate information is not protected
+Names, answers, email addresses, and interview details are stored without login protection or encryption. Anyone who can reach the app might misuse this information.
+
+5. The screen may say connected when the bot has stopped
+If the backend fails, it only writes the error to its log. The browser may still show "connected" even though the voice assistant is no longer working.
+
+6. The assistant may speak, but the browser may stay silent
+If the browser blocks audio, the app hides the error. The user may hear nothing and not know why.
+
+7. Long conversations can slow the page
+Every transcript message stays in memory forever. Very long conversations could make the page slower.
+
+8. Old conversation text is not cleared
+If another person connects later in the same browser tab, they may still see the previous conversation.
+
+9. Temporary files may be included by mistake
+The project contains build files, installed packages, cache files, and a database. Because the .gitignore file is empty, these files could accidentally be uploaded or shared.
+
+10. Likely root cause of voice cracking or breaking during local testing
+The backend does not explicitly set the audio sample rate for the microphone input or the assistant output. In `bot.py`, `TransportParams` only enables audio, and `PipelineParams` only enables metrics. There is no explicit audio input or output sample-rate setting.
+
+The audio passes through several parts of the system: browser microphone, WebRTC, Pipecat, Deepgram STT, Gemini, Deepgram TTS, and browser speaker. If these parts use different audio rates or audio chunk sizes, the sound can have gaps, clicks, crackling, or stop briefly between pieces.
+
+This is the most likely code-level cause found by inspection. It is not fully confirmed because the application and audio statistics were not run during this review.
+
+11. Possible contributing cause: backend package versions are not fixed
+`requirements.txt` does not pin a Pipecat version or versions for its provider packages. A new dependency version can change audio buffering, WebRTC handling, or TTS behavior and cause a problem that was not present before.
+
+12. Possible contributing cause: audio playback errors are hidden
+In `frontend/src/App.jsx`, the error from `audio.play()` is ignored. If the browser blocks playback or the audio stream fails, the user only hears broken or missing audio and receives no useful explanation.
+
+13. Possible contributing cause: local WebRTC uses an external STUN server
+The frontend always configures Google's public STUN server. This is usually unnecessary when both sides are running locally. It is unlikely to cause crackling after connection, but it adds an external network dependency to local testing.
+
+Recommended investigation order:
+
+1. Configure one consistent audio sample rate for input and output, normally 16 kHz mono for this setup.
+2. Pin the backend Pipecat and provider dependency versions.
+3. Show audio playback and pipeline errors in the browser instead of hiding them.
+4. Test local WebRTC without the public STUN server.
+5. If the issue remains, collect browser WebRTC stats and backend audio timing logs to check for packet loss, jitter, underruns, or TTS stream gaps.
+
+Audio terms in simple words:
+
+- Number of channels: How many separate audio streams are recorded. One channel means mono, which is one combined sound signal. Two channels means stereo, with separate left and right signals. Voice assistants normally use mono because it is simpler and uses less data.
+- Sample rate: How many times per second the sound is measured. `16000 Hz` means the sound is measured 16,000 times per second. If audio is interpreted with the wrong sample rate, it can sound too fast, too slow, distorted, or crackly.
+- Size of each chunk: Audio is sent in small blocks instead of one giant recording. If chunks are too large, the voice can feel delayed. If chunks are too small, the system has to process many more pieces and may create gaps or clicks when it cannot keep up.
+- Timing between chunks: Chunks must arrive and play at a steady pace. If one chunk arrives late, the speaker may produce a gap. If chunks arrive unevenly, the sound may crackle or break. This uneven delay is commonly called jitter.
+
+Why these were not originally listed as separate errors:
+
+The code visibly lacked explicit sample-rate settings, so that was the clearest issue to identify from inspection. The code also does not explicitly configure channel count, chunk size, or chunk timing. Those values may be handled by Pipecat and WebRTC defaults, so they are possible contributing causes rather than confirmed errors. They should still be checked when diagnosing voice cracking.

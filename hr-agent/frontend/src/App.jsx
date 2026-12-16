@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from "react";
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
+
+export default function App() {
+  const [status, setStatus] = useState("disconnected");
+  const [isMicMuted, setIsMicMuted] = useState(false);
+  const [transcript, setTranscript] = useState([]);
+  const [error, setError] = useState("");
+
+  const clientRef = useRef(null);
+  const audioRef = useRef(null);
+
+  useEffect(() => {
+    const client = new PipecatClient({
+      transport: new SmallWebRTCTransport({
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      }),
+      enableCam: false,
+      enableMic: true,
+      callbacks: {
+        onConnected: () => {
+          setStatus("connected");
+          setError("");
+        },
+        onDisconnected: () => {
+          setStatus("disconnected");
+          setIsMicMuted(false);
+        },
+        onTrackStarted: (track, participant) => {
+          if (!participant?.local && track.kind === "audio" && audioRef.current) {
+            audioRef.current.srcObject = new MediaStream([track]);
+            audioRef.current.play().catch(() => {});
+          }
+        },
+        onUserInput: (data) => {
+          if (data?.final && data?.text?.trim()) {
+            setTranscript((prev) => [
+              ...prev,
+              { speaker: "Candidate", text: data.text.trim() },
+            ]);
+          }
+        },
+        onBotOutput: (data) => {
+          if (
+            (!data?.spoken_status || data.spoken_status === "new") &&
+            data?.text?.trim()
+          ) {
+            setTranscript((prev) => [
+              ...prev,
+              { speaker: "HR Agent", text: data.text.trim() },
+            ]);
+          }
+        },
+        onError: (msg) => {
+          const errText =
+            msg?.data?.error ||
+            msg?.data?.message ||
+            msg?.message ||
+            "Connection or bot error";
+          setError(errText);
+        },
+      },
+    });
+
+    clientRef.current = client;
+
+    return () => {
+      client.disconnect().catch(() => {});
+    };
+  }, []);
+
+  const handleConnect = async () => {
+    if (!clientRef.current) return;
+    setError("");
+    setStatus("connecting");
+    try {
+      await clientRef.current.connect({
+        webrtcRequestParams: {
+          endpoint: "/api/offer",
+        },
+      });
+    } catch (err) {
+      setError(err?.message || "Failed to connect to HR agent");
+      setStatus("disconnected");
+    }
+  };
+
+  const handleDisconnect = async () => {
+    if (!clientRef.current) return;
+    await clientRef.current.disconnect();
+    setStatus("disconnected");
+  };
+
+  const handleToggleMic = () => {
+    if (!clientRef.current || status !== "connected") return;
+    const nextMuted = !isMicMuted;
+    clientRef.current.enableMic(!nextMuted);
+    setIsMicMuted(nextMuted);
+  };
+
+  return (
+    <main className="container">
+      <header className="header">
+        <h1>HR AI Voice Agent</h1>
+        <span className={`badge ${status}`}>{status}</span>
+      </header>
+
+      <div className="controls">
+        {status !== "connected" ? (
+          <button
+            className="btn primary"
+            onClick={handleConnect}
+            disabled={status === "connecting"}
+          >
+            {status === "connecting" ? "Connecting..." : "Connect"}
+          </button>
+        ) : (
+          <>
+            <button className="btn danger" onClick={handleDisconnect}>
+              Disconnect
+            </button>
+            <button className="btn secondary" onClick={handleToggleMic}>
+              {isMicMuted ? "Unmute Mic" : "Mute Mic"}
+            </button>
+          </>
+        )}
+      </div>
+
+      {error && <p className="error">{error}</p>}
+
+      <section className="transcript-box">
+        <h2>Live Transcript</h2>
+        {transcript.length === 0 ? (
+          <p className="empty">
+            Click Connect and start speaking to begin your HR screening.
+          </p>
+        ) : (
+          <ul className="transcript-list">
+            {transcript.map((item, idx) => (
+              <li key={idx} className="transcript-item">
+                <strong>{item.speaker}:</strong> {item.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <audio ref={audioRef} autoPlay playsInline />
+    </main>
+  );
+}
