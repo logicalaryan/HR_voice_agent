@@ -1,16 +1,40 @@
 from loguru import logger
-from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
-from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.services.llm_service import FunctionCallParams
 
 import db
+from validate import (
+    validate_candidate_email,
+    validate_candidate_name,
+    validate_interview_question_and_answer,
+    validate_notes,
+    validate_scheduled_time,
+)
+
+
+async def _reject(params: FunctionCallParams, reason: str) -> None:
+    """Return a safe rejection without writing invalid data to the database."""
+    logger.warning(f"Rejected untrusted LLM tool input: {reason}")
+    await params.result_callback({"status": "rejected", "reason": reason})
 
 
 async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
-    """Save a candidate's screening answer to SQLite."""
-    candidate_name = str(params.arguments.get("candidate_name", "Unknown"))
-    question = str(params.arguments.get("question", ""))
-    answer = str(params.arguments.get("answer", ""))
+    """Validate and save a candidate's screening answer to SQLite."""
+    arguments = params.arguments
+    if not isinstance(arguments, dict):
+        await _reject(params, "Tool arguments must be a JSON object.")
+        return
+
+    candidate_name, error = validate_candidate_name(arguments.get("candidate_name"))
+    if error:
+        await _reject(params, error)
+        return
+
+    question, answer, error = validate_interview_question_and_answer(
+        arguments.get("question"), arguments.get("answer")
+    )
+    if error:
+        await _reject(params, error)
+        return
 
     row_id = db.save_candidate_answer(
         candidate_name=candidate_name,
@@ -28,11 +52,33 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
 
 
 async def schedule_interview_handler(params: FunctionCallParams) -> None:
-    """Schedule a follow-up interview in SQLite."""
-    candidate_name = str(params.arguments.get("candidate_name", "Unknown"))
-    scheduled_time = str(params.arguments.get("scheduled_time", ""))
-    candidate_email = str(params.arguments.get("candidate_email", ""))
-    notes = str(params.arguments.get("notes", ""))
+    """Validate and schedule a follow-up interview in SQLite."""
+    arguments = params.arguments
+    if not isinstance(arguments, dict):
+        await _reject(params, "Tool arguments must be a JSON object.")
+        return
+
+    candidate_name, error = validate_candidate_name(arguments.get("candidate_name"))
+    if error:
+        await _reject(params, error)
+        return
+
+    scheduled_time, error = validate_scheduled_time(arguments.get("scheduled_time"))
+    if error:
+        await _reject(params, error)
+        return
+
+    candidate_email, error = validate_candidate_email(
+        arguments.get("candidate_email", "")
+    )
+    if error:
+        await _reject(params, error)
+        return
+
+    notes, error = validate_notes(arguments.get("notes", ""))
+    if error:
+        await _reject(params, error)
+        return
 
     row_id = db.schedule_interview(
         candidate_name=candidate_name,
@@ -49,57 +95,3 @@ async def schedule_interview_handler(params: FunctionCallParams) -> None:
             "scheduled_time": scheduled_time,
         }
     )
-
-
-save_candidate_answer_schema = FunctionSchema(
-    name="save_candidate_answer",
-    description="Save a candidate's answer to an HR screening question.",
-    properties={
-        "candidate_name": {
-            "type": "string",
-            "description": "The full name of the candidate.",
-        },
-        "question": {
-            "type": "string",
-            "description": "The screening question that was asked.",
-        },
-        "answer": {
-            "type": "string",
-            "description": "Summary of the candidate's spoken answer.",
-        },
-    },
-    required=["candidate_name", "question", "answer"],
-    handler=save_candidate_answer_handler,
-)
-
-schedule_interview_schema = FunctionSchema(
-    name="schedule_interview",
-    description="Schedule a follow-up interview with the hiring team.",
-    properties={
-        "candidate_name": {
-            "type": "string",
-            "description": "The full name of the candidate.",
-        },
-        "scheduled_time": {
-            "type": "string",
-            "description": "The agreed date and time for the interview.",
-        },
-        "candidate_email": {
-            "type": "string",
-            "description": "The candidate's email address if provided.",
-        },
-        "notes": {
-            "type": "string",
-            "description": "Optional notes about the role or screening outcome.",
-        },
-    },
-    required=["candidate_name", "scheduled_time"],
-    handler=schedule_interview_handler,
-)
-
-HR_TOOLS = ToolsSchema(
-    standard_tools=[
-        save_candidate_answer_schema,
-        schedule_interview_schema,
-    ]
-)
