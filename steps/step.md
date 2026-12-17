@@ -25,3 +25,52 @@
 2. **After**: The audio playback catch handler now logs the error and shows a user-facing message. The `onError` callback now changes the UI status to `disconnected` as well as displaying the error message.
 3. **Why changed**: A failed audio element or backend/client error should be visible to the user. The status must not claim that the bot is connected when the client has reported an error.
 4. **How this can break**: Some browser autoplay restrictions may still block playback even after a successful WebRTC connection. The user may need to click Connect again or grant microphone/audio permission.
+
+## Step 5: Fix Database Environment-Variable Loading Order
+
+1. **Before**: `db.py` selected `DB_PATH` as soon as it was imported. In `bot.py`, the `db` module was imported before `.env` was loaded, so a custom `DB_PATH` setting could be ignored.
+2. **After**: `db.py` now loads the project `.env` file before reading `DB_PATH`. Relative database paths are resolved from the `hr-agent` folder, while absolute paths are kept unchanged.
+3. **Why changed**: The database must use the location configured by the user instead of silently falling back to `hr_agent.db` or using a path based on the current terminal folder.
+4. **How this can break**: If `DB_PATH` points to a folder that does not exist or is not writable, SQLite will still fail to open the database.
+
+## Step 6: Separate LLM Schemas from Tool Handlers
+
+1. **Before**: `tools.py` contained both the Python functions that perform database actions and the Pipecat `FunctionSchema`/`ToolsSchema` definitions that describe those actions to the LLM.
+2. **After**: Created `hr-agent/schemas.py` for the LLM function schemas and the `HR_TOOLS` collection. `tools.py` now contains only the function-call handlers and their database behavior. `bot.py` imports `HR_TOOLS` from `schemas.py`.
+3. **Why changed**: This separates responsibilities. Tool handlers contain application behavior, while schemas contain the public contract given to the LLM. New tools can be added with less risk of making `tools.py` difficult to understand.
+4. **How this can break**: A schema must still point to the correct handler. If a handler is renamed or its arguments change without updating `schemas.py`, the LLM tool call can fail.
+
+## Step 7: Validate Untrusted Gemini Tool Input
+
+1. **Before**: `tools.py` converted Gemini arguments directly to strings and saved them. Empty names, questions, and answers were accepted. Long or off-topic answers, invalid emails, unclear interview times, and non-English prose could reach SQLite.
+2. **After**: Added validation helpers in `tools.py`. Candidate names, questions, and answers are required and length-limited. Questions and answers are checked for English text and interview relevance. Interview scheduling now validates the candidate name, date/time text, optional email, and notes. Invalid tool calls return a rejected result and are not saved.
+3. **Why changed**: LLM output is untrusted input. Validation belongs in the backend before database writes, even when the LLM schema describes the expected types.
+4. **How this can break**: Simple keyword checks can reject a valid but unusually worded answer or accept a cleverly worded off-topic answer. A stronger future design would use structured date parsing, email validation libraries, and human review for sensitive HR decisions.
+
+## Step 8: Move Validation Rules into `validate.py`
+
+1. **Before**: `tools.py` contained tool handlers and all validation constants, keyword rules, text checks, email checks, scheduling checks, and answer-relevance checks.
+2. **After**: Created `hr-agent/validate.py` for validation rules. `tools.py` now only receives tool calls, calls the validators, writes accepted values through `db.py`, returns rejection results, and logs outcomes.
+3. **Why changed**: This keeps tool orchestration separate from validation policy. Validation rules can now be reviewed, tested, and changed without making the tool handlers difficult to read.
+4. **How this can break**: If a validator is removed or renamed without updating the imports in `tools.py`, the backend will fail when importing the tool module. Keyword-based relevance checks may also reject unusual but valid answers.
+
+## Step 8: Store Latency Measurements in a Separate JSONL File
+
+1. **Before**: Timing measurements were intended to appear only in the backend terminal and were mixed with pipeline code in `bot.py`.
+2. **After**: Created `hr-agent/latency.py`. It records user-stop, final STT, first LLM response, and first TTS audio events in `hr-agent/latency.jsonl`. Each record includes a UTC timestamp, session ID, event name, and duration in milliseconds. `bot.py` only places the probes in the pipeline.
+3. **Why changed**: Timing code and timing data are separate from the voice pipeline. JSONL records can be searched or analyzed later without mixing performance data with candidate data.
+4. **How this can break**: The latency file grows over time and must eventually be rotated or archived. It is ignored by Git and is not a replacement for production monitoring.
+
+## Step 9: Limit and Clear Frontend Transcript History
+
+1. **Before**: `App.jsx` kept every transcript message in React state forever and did not clear the transcript when a new connection started or when a user disconnected.
+2. **After**: The frontend keeps only the latest 100 transcript messages and clears the transcript when connecting or disconnecting.
+3. **Why changed**: Limiting the list reduces browser memory and rendering work during long conversations. Clearing it prevents a later user of the same browser tab from seeing an earlier conversation.
+4. **How this can break**: Messages older than the latest 100 are intentionally removed from the visible browser transcript. They are not deleted from any backend or database records.
+
+## Step 10: Pin Dependency Versions and Remove Public STUN for Local Testing
+
+1. **Before**: Backend dependencies in `requirements.txt` were unpinned, frontend dependencies used caret ranges, and `App.jsx` always configured Google's public STUN server.
+2. **After**: Pinned the backend packages to the installed versions (`pipecat-ai==1.18.0`, `python-dotenv==1.2.4`, and `loguru==0.7.3`). Pinned the frontend direct dependencies to the versions recorded in `package-lock.json`. Removed the public STUN configuration from the local `SmallWebRTCTransport` setup.
+3. **Why changed**: Fixed versions make installations and debugging reproducible. Local browser-to-backend testing does not need an external STUN service, so removing it reduces an unnecessary network dependency.
+4. **How this can break**: A future Pipecat or frontend update will require intentionally changing the pinned versions. Without STUN, WebRTC may not connect when the browser and backend are on different networks; STUN/TURN should be added for that deployment case.

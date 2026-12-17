@@ -28,6 +28,8 @@ pnpm-debug.log*
 **/*.db
 **/*.sqlite
 **/*.sqlite3
+**/latency.jsonl
+**/latency.log
 
 # Coverage and tool caches
 **/.pytest_cache/
