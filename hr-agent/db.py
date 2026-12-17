@@ -3,7 +3,17 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).parent / "hr_agent.db"))
+from dotenv import load_dotenv
+
+
+PROJECT_DIR = Path(__file__).resolve().parent
+ENV_PATH = PROJECT_DIR / ".env"
+load_dotenv(ENV_PATH, override=True)
+
+configured_db_path = (os.getenv("DB_PATH") or "").strip()
+DB_PATH = Path(configured_db_path) if configured_db_path else PROJECT_DIR / "hr_agent.db"
+if not DB_PATH.is_absolute():
+    DB_PATH = PROJECT_DIR / DB_PATH
 
 
 def _get_connection() -> sqlite3.Connection:
