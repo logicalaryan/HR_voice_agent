@@ -13,9 +13,7 @@ export default function App() {
 
   useEffect(() => {
     const client = new PipecatClient({
-      transport: new SmallWebRTCTransport({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-      }),
+      transport: new SmallWebRTCTransport(),
       enableCam: false,
       enableMic: true,
       callbacks: {
