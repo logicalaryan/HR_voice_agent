@@ -22,7 +22,7 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
 from prompts import HR_SYSTEM_PROMPT
-from tools import HR_TOOLS
+from schemas import HR_TOOLS
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH, override=True)
