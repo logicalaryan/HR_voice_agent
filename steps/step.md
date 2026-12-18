@@ -1,76 +1,99 @@
-## Step 1: Scaffold HR AI Voice Agent (`hr-agent/`)
+# HR AI Voice Agent — Change History
 
-1. **Before**: Only documentation and planning folders (`agents/`, `architecture/`, `user/`, `steps/`, `errors/`, `explaination/`) existed; no application code or dependencies were present.
-2. **After**: Created `hr-agent/` with `bot.py` (`build_pipeline(transport)` + `SmallWebRTCTransport` + Silero VAD + Groq STT/LLM/TTS), `prompts.py`, `tools.py` (`save_candidate_answer`, `schedule_interview`), `db.py` (SQLite), `.env`, `.env.example`, `requirements.txt`, and `hr-agent/frontend/` (Vite + React + `@pipecat-ai/client-js` + `@pipecat-ai/small-webrtc-transport`). Installed Python dependencies into `hr-agent/.venv` and frontend npm dependencies into `hr-agent/frontend/node_modules`, and built the frontend.
-3. **Why changed**: Implemented the architecture defined in `architecture/architect.md`, `architecture/tech.md`, and `architecture/design.md`, using `GroqTTSService` instead of `KokoroTTSService` because `pipecat-ai[kokoro]` depends on `numba`, which does not support Python 3.14.
-4. **How this can break**: If `GROQ_API_KEY` is missing in `hr-agent/.env` or Groq free-tier rate limits are exceeded, STT/LLM/TTS calls will fail at runtime when a WebRTC client connects.
+## Step 1: Scaffold the HR Voice Agent
 
-## Step 2: Fix Pipecat 1.18 Pipeline Startup, Tool Signatures, TTS Voice, and RTVI 2.4 Frontend Transcripts
+1. **Before**: The repository contained planning and documentation folders but no application code.
+2. **After**: Created `hr-agent/` with the Python backend, React/Vite frontend, SQLite database layer, environment files, prompts, tools, and requirements.
+3. **Why changed**: Created the first working structure for a browser-based HR screening voice agent.
+4. **How this can break**: Missing API keys or missing dependencies will prevent the voice pipeline from starting.
 
-1. **Before**: `bot.py` crashed after WebRTC offer (`AttributeError: 'GroqLLMService' object has no attribute 'create_context_aggregator'`), leaving the browser showing Connected with no active bot (`Client not connected. Queuing app-message`); `tools.py` used positional args instead of `params.arguments`; `.env` used retired `Fritz-PlayAI` voice; `App.jsx` listened to deprecated `onUserTranscript`/`onBotTranscript` events.
-2. **After**: Updated `bot.py` to load `hr-agent/.env` by absolute path, use `LLMContextAggregatorPair` with `LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())`, queue `LLMRunFrame()` on connect, and use `GroqLLMService.Settings` / `GroqTTSService.Settings(voice="autumn")`; updated `tools.py` handlers to read `params.arguments`; updated `.env` and `.env.example` to `GROQ_TTS_VOICE=autumn`; updated `App.jsx` to handle `onUserInput`, `onBotOutput`, explicit `audio.play()`, and RTVI server error payloads.
-3. **Why changed**: Align backend and React client with Pipecat 1.18.0 and RTVI 2.4 APIs so the pipeline starts cleanly on connect and streams both audio and live transcripts back to the browser.
-4. **How this can break**: If `GROQ_API_KEY` in `hr-agent/.env` remains invalid (`401 Invalid API Key`) or the Groq account has not accepted the `canopylabs/orpheus-v1-english` model terms in Groq Console, Groq API calls will fail and surface an error banner in the UI.
+## Step 2: Build the Pipecat Voice Pipeline
 
-## Step 3: Fix Local Voice Cracking and Audio Interruptions
+1. **Before**: The application had no complete connection between the browser and AI services.
+2. **After**: `bot.py` connects `SmallWebRTCTransport`, Silero VAD, Deepgram STT, Google Gemini LLM, Deepgram TTS, and the context aggregators.
+3. **Why changed**: This creates the complete audio-to-AI-to-audio flow.
+4. **How this can break**: A provider API failure or an incompatible Pipecat API can stop the pipeline.
 
-1. **Before**: `bot.py` enabled WebRTC audio but did not explicitly set the input and output sample rates. Deepgram STT, Deepgram TTS, Pipecat, and the WebRTC transport could therefore rely on separate defaults while passing audio frames through the same pipeline. This could cause cracking, gaps, or audio breaking during local testing.
-2. **After**: Set the microphone/STT input rate to `16000` Hz and the assistant/TTS output rate to `24000` Hz. Applied the same values to `DeepgramSTTService`, `DeepgramTTSService`, `TransportParams`, and `PipelineParams` through the transport setup so every audio stage uses the same expected format.
-3. **Why changed**: Explicit, consistent sample-rate settings prevent audio frames from being interpreted at the wrong speed or with inconsistent timing between the browser, WebRTC transport, Pipecat, and Deepgram services.
-4. **How this can break**: If a future transport or provider requires a different sample rate, hardcoded values may cause resampling or incompatibility. The rates must be changed together across the pipeline and transport.
+## Step 3: Align the Pipeline with Current Pipecat APIs
 
-## Step 4: Report Browser Audio and Connection Failures Clearly
+1. **Before**: The pipeline used outdated context-aggregator and tool-call patterns.
+2. **After**: Updated the pipeline to use `LLMContextAggregatorPair`, `LLMRunFrame`, current tool argument handling, and the current frontend transcript callbacks.
+3. **Why changed**: Updated the backend and frontend to match the installed Pipecat/RTVI APIs.
+4. **How this can break**: Future Pipecat upgrades may rename APIs again.
 
-1. **Before**: `App.jsx` ignored errors from `audio.play()` with an empty catch handler, so the browser could block assistant audio without telling the user. The `onError` callback displayed an error but left the status as `connected`.
-2. **After**: The audio playback catch handler now logs the error and shows a user-facing message. The `onError` callback now changes the UI status to `disconnected` as well as displaying the error message.
-3. **Why changed**: A failed audio element or backend/client error should be visible to the user. The status must not claim that the bot is connected when the client has reported an error.
-4. **How this can break**: Some browser autoplay restrictions may still block playback even after a successful WebRTC connection. The user may need to click Connect again or grant microphone/audio permission.
+## Step 4: Make Audio Sample Rates Explicit
 
-## Step 5: Fix Database Environment-Variable Loading Order
+1. **Before**: Audio input and output sample rates relied on defaults.
+2. **After**: Set input/STT audio to `16000` Hz and output/TTS audio to `24000` Hz in the STT service, TTS service, pipeline, and transport configuration.
+3. **Why changed**: Consistent audio rates reduce the risk of cracking, gaps, or incorrect audio timing.
+4. **How this can break**: A future provider or transport may require different rates and would need coordinated changes.
 
-1. **Before**: `db.py` selected `DB_PATH` as soon as it was imported. In `bot.py`, the `db` module was imported before `.env` was loaded, so a custom `DB_PATH` setting could be ignored.
-2. **After**: `db.py` now loads the project `.env` file before reading `DB_PATH`. Relative database paths are resolved from the `hr-agent` folder, while absolute paths are kept unchanged.
-3. **Why changed**: The database must use the location configured by the user instead of silently falling back to `hr_agent.db` or using a path based on the current terminal folder.
-4. **How this can break**: If `DB_PATH` points to a folder that does not exist or is not writable, SQLite will still fail to open the database.
+## Step 5: Report Browser Audio and Connection Errors
 
-## Step 6: Separate LLM Schemas from Tool Handlers
+1. **Before**: Browser audio playback errors were silently ignored, and the UI could remain connected after a client error.
+2. **After**: `App.jsx` reports audio playback errors and changes the UI status to `disconnected` when the client reports an error.
+3. **Why changed**: Users need to know when the browser cannot play audio or the connection has failed.
+4. **How this can break**: Browser autoplay restrictions may still require the user to reconnect or grant permission.
 
-1. **Before**: `tools.py` contained both the Python functions that perform database actions and the Pipecat `FunctionSchema`/`ToolsSchema` definitions that describe those actions to the LLM.
-2. **After**: Created `hr-agent/schemas.py` for the LLM function schemas and the `HR_TOOLS` collection. `tools.py` now contains only the function-call handlers and their database behavior. `bot.py` imports `HR_TOOLS` from `schemas.py`.
-3. **Why changed**: This separates responsibilities. Tool handlers contain application behavior, while schemas contain the public contract given to the LLM. New tools can be added with less risk of making `tools.py` difficult to understand.
-4. **How this can break**: A schema must still point to the correct handler. If a handler is renamed or its arguments change without updating `schemas.py`, the LLM tool call can fail.
+## Step 6: Fix Database Environment Loading
 
-## Step 7: Validate Untrusted Gemini Tool Input
+1. **Before**: `db.py` selected `DB_PATH` before `.env` was loaded, so a custom database path could be ignored.
+2. **After**: `db.py` loads `.env` before reading `DB_PATH` and resolves relative paths from the `hr-agent` folder.
+3. **Why changed**: The database should use the path configured by the user.
+4. **How this can break**: SQLite will fail if the configured folder does not exist or is not writable.
 
-1. **Before**: `tools.py` converted Gemini arguments directly to strings and saved them. Empty names, questions, and answers were accepted. Long or off-topic answers, invalid emails, unclear interview times, and non-English prose could reach SQLite.
-2. **After**: Added validation helpers in `tools.py`. Candidate names, questions, and answers are required and length-limited. Questions and answers are checked for English text and interview relevance. Interview scheduling now validates the candidate name, date/time text, optional email, and notes. Invalid tool calls return a rejected result and are not saved.
-3. **Why changed**: LLM output is untrusted input. Validation belongs in the backend before database writes, even when the LLM schema describes the expected types.
-4. **How this can break**: Simple keyword checks can reject a valid but unusually worded answer or accept a cleverly worded off-topic answer. A stronger future design would use structured date parsing, email validation libraries, and human review for sensitive HR decisions.
+## Step 7: Separate LLM Schemas from Tool Handlers
 
-## Step 8: Move Validation Rules into `validate.py`
+1. **Before**: `tools.py` contained both tool handlers and Pipecat function schemas.
+2. **After**: Created `schemas.py` for `FunctionSchema`, `ToolsSchema`, and `HR_TOOLS`. `tools.py` contains the tool handlers.
+3. **Why changed**: Separates the LLM tool contract from the application behavior.
+4. **How this can break**: Renaming a handler without updating `schemas.py` can break tool calls.
 
-1. **Before**: `tools.py` contained tool handlers and all validation constants, keyword rules, text checks, email checks, scheduling checks, and answer-relevance checks.
-2. **After**: Created `hr-agent/validate.py` for validation rules. `tools.py` now only receives tool calls, calls the validators, writes accepted values through `db.py`, returns rejection results, and logs outcomes.
-3. **Why changed**: This keeps tool orchestration separate from validation policy. Validation rules can now be reviewed, tested, and changed without making the tool handlers difficult to read.
-4. **How this can break**: If a validator is removed or renamed without updating the imports in `tools.py`, the backend will fail when importing the tool module. Keyword-based relevance checks may also reject unusual but valid answers.
+## Step 8: Validate Untrusted Gemini Input
 
-## Step 8: Store Latency Measurements in a Separate JSONL File
+1. **Before**: Gemini arguments were converted to strings and could be saved without checking.
+2. **After**: Added validation for required names, questions, answers, English text, answer length, interview relevance, email format, interview time, and notes.
+3. **Why changed**: LLM output is untrusted input and must be checked before database writes.
+4. **How this can break**: Keyword-based relevance checks may reject an unusual but valid answer.
 
-1. **Before**: Timing measurements were intended to appear only in the backend terminal and were mixed with pipeline code in `bot.py`.
-2. **After**: Created `hr-agent/latency.py`. It records user-stop, final STT, first LLM response, and first TTS audio events in `hr-agent/latency.jsonl`. Each record includes a UTC timestamp, session ID, event name, and duration in milliseconds. `bot.py` only places the probes in the pipeline.
-3. **Why changed**: Timing code and timing data are separate from the voice pipeline. JSONL records can be searched or analyzed later without mixing performance data with candidate data.
-4. **How this can break**: The latency file grows over time and must eventually be rotated or archived. It is ignored by Git and is not a replacement for production monitoring.
+## Step 9: Move Validation Rules into `validate.py`
 
-## Step 9: Limit and Clear Frontend Transcript History
+1. **Before**: Validation rules were mixed with tool handlers in `tools.py`.
+2. **After**: Created `validate.py` for validation constants and functions. `tools.py` now calls validators, writes accepted values, and returns results.
+3. **Why changed**: Keeps validation policy separate from tool execution logic.
+4. **How this can break**: Removing or renaming an imported validator can stop the backend from importing.
 
-1. **Before**: `App.jsx` kept every transcript message in React state forever and did not clear the transcript when a new connection started or when a user disconnected.
-2. **After**: The frontend keeps only the latest 100 transcript messages and clears the transcript when connecting or disconnecting.
-3. **Why changed**: Limiting the list reduces browser memory and rendering work during long conversations. Clearing it prevents a later user of the same browser tab from seeing an earlier conversation.
-4. **How this can break**: Messages older than the latest 100 are intentionally removed from the visible browser transcript. They are not deleted from any backend or database records.
+## Step 10: Limit and Clear Frontend Transcripts
 
-## Step 10: Pin Dependency Versions and Remove Public STUN for Local Testing
+1. **Before**: `App.jsx` kept every transcript message forever and did not clear old messages between sessions.
+2. **After**: Keeps only the latest 100 messages and clears the transcript when connecting or disconnecting.
+3. **Why changed**: Prevents long conversations from using unnecessary browser memory and prevents old users' messages appearing in a reused browser tab.
+4. **How this can break**: Messages older than the latest 100 are removed from the visible browser transcript.
 
-1. **Before**: Backend dependencies in `requirements.txt` were unpinned, frontend dependencies used caret ranges, and `App.jsx` always configured Google's public STUN server.
-2. **After**: Pinned the backend packages to the installed versions (`pipecat-ai==1.18.0`, `python-dotenv==1.2.4`, and `loguru==0.7.3`). Pinned the frontend direct dependencies to the versions recorded in `package-lock.json`. Removed the public STUN configuration from the local `SmallWebRTCTransport` setup.
-3. **Why changed**: Fixed versions make installations and debugging reproducible. Local browser-to-backend testing does not need an external STUN service, so removing it reduces an unnecessary network dependency.
-4. **How this can break**: A future Pipecat or frontend update will require intentionally changing the pinned versions. Without STUN, WebRTC may not connect when the browser and backend are on different networks; STUN/TURN should be added for that deployment case.
+## Step 11: Pin Dependencies and Remove Public STUN Locally
+
+1. **Before**: Backend and frontend dependency versions were not exact, and the frontend always used Google's public STUN server.
+2. **After**: Pinned the direct backend and frontend dependency versions and removed the public STUN configuration from local `SmallWebRTCTransport`.
+3. **Why changed**: Exact versions make debugging reproducible, and local testing does not need an external STUN dependency.
+4. **How this can break**: Without STUN/TURN, WebRTC may fail across different networks. Add appropriate ICE servers for remote deployment.
+
+## Step 12: Improve the HR Interviewer Personality
+
+1. **Before**: The prompt defined Alex as friendly but did not fully describe the desired human interview style.
+2. **After**: Updated `prompts.py` with warm, approachable, patient, empathetic, curious, and natural interviewer behavior.
+3. **Why changed**: Gives Gemini clearer instructions for a comfortable human-like interview.
+4. **How this can break**: The model may still sound brief or vary its tone because voice responses are intentionally limited.
+
+## Step 13: Add Latency Measurement
+
+1. **Before**: The project did not show where STT, Gemini, or TTS delays occurred.
+2. **After**: Added `latency.py` and pipeline probes for user stop, final STT, first Gemini response, and first TTS audio.
+3. **Why changed**: Measures each stage so the slowest part can be identified instead of guessed.
+4. **How this can break**: The first TTS timestamp measures backend audio creation, not the exact moment audio is heard in the browser.
+
+## Step 14: Store Detailed Latency Records Safely
+
+1. **Before**: Timing data was mixed with terminal output and earlier instrumentation could write once for every TTS audio frame.
+2. **After**: `latency.py` stores one JSON record per stage in `latency.jsonl`, including UTC timestamp, session ID, turn ID, event, duration, elapsed session time, and status. It records only the first TTS frame per response.
+3. **Why changed**: Makes logs readable without adding disk and terminal work for every live audio chunk.
+4. **How this can break**: Old `latency.jsonl` records may use an older format. Archive old measurements before comparing a new session.
