@@ -70,7 +70,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             vad_analyzer=SileroVADAnalyzer(),
         ),
     )
-    timings: dict[str, float] = {}
+    timings: dict[str, object] = {"turn_id": 0}
     session_id = new_session_id()
 
     pipeline = Pipeline(
