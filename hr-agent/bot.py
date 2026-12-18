@@ -21,6 +21,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
+from latency import LatencyProbe, new_session_id
 from prompts import HR_SYSTEM_PROMPT
 from schemas import HR_TOOLS
 
@@ -69,14 +70,20 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             vad_analyzer=SileroVADAnalyzer(),
         ),
     )
+    timings: dict[str, object] = {"turn_id": 0}
+    session_id = new_session_id()
 
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
+            LatencyProbe("stt", timings, session_id),
             context_aggregator.user(),
+            LatencyProbe("turn", timings, session_id),
             llm,
+            LatencyProbe("llm", timings, session_id),
             tts,
+            LatencyProbe("tts", timings, session_id),
             transport.output(),
             context_aggregator.assistant(),
         ]

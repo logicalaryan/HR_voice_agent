@@ -13,9 +13,7 @@ export default function App() {
 
   useEffect(() => {
     const client = new PipecatClient({
-      transport: new SmallWebRTCTransport({
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-      }),
+      transport: new SmallWebRTCTransport(),
       enableCam: false,
       enableMic: true,
       callbacks: {
@@ -44,7 +42,7 @@ export default function App() {
             setTranscript((prev) => [
               ...prev,
               { speaker: "Candidate", text: data.text.trim() },
-            ]);
+            ].slice(-100));
           }
         },
         onBotOutput: (data) => {
@@ -55,7 +53,7 @@ export default function App() {
             setTranscript((prev) => [
               ...prev,
               { speaker: "HR Agent", text: data.text.trim() },
-            ]);
+            ].slice(-100));
           }
         },
         onError: (msg) => {
@@ -79,6 +77,7 @@ export default function App() {
 
   const handleConnect = async () => {
     if (!clientRef.current) return;
+    setTranscript([]);
     setError("");
     setStatus("connecting");
     try {
@@ -96,6 +95,7 @@ export default function App() {
   const handleDisconnect = async () => {
     if (!clientRef.current) return;
     await clientRef.current.disconnect();
+    setTranscript([]);
     setStatus("disconnected");
   };
 

@@ -1,3 +1,3 @@
-pipecat-ai[webrtc,deepgram,google,silero,runner]
-python-dotenv
-loguru
+pipecat-ai[webrtc,deepgram,google,silero,runner]==1.18.0
+python-dotenv==1.2.4
+loguru==0.7.3
