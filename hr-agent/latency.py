@@ -43,7 +43,10 @@ class LatencyProbe(FrameProcessor):
 
     async def process_frame(self, frame, direction: FrameDirection):
         now = time.perf_counter()
-        if isinstance(frame, UserStoppedSpeakingFrame):
+        if self._stage == "turn" and isinstance(frame, UserStoppedSpeakingFrame):
+            self._timings.pop("stt_final", None)
+            self._timings.pop("llm_first", None)
+            self._timings.pop("tts_first", None)
             self._timings["user_stopped"] = now
             self._record("user_stopped", now)
         elif self._stage == "stt" and isinstance(frame, TranscriptionFinalizedFrame):
@@ -52,7 +55,11 @@ class LatencyProbe(FrameProcessor):
         elif self._stage == "llm" and isinstance(frame, LLMFullResponseStartFrame):
             self._timings["llm_first"] = now
             self._record("llm_first", now, self._timings.get("stt_final"))
-        elif self._stage == "tts" and isinstance(frame, TTSAudioRawFrame):
+        elif (
+            self._stage == "tts"
+            and isinstance(frame, TTSAudioRawFrame)
+            and "tts_first" not in self._timings
+        ):
             self._timings["tts_first"] = now
             self._record("tts_first", now, self._timings.get("llm_first"))
 
