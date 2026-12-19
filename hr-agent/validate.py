@@ -1,6 +1,7 @@
 """Validation rules for untrusted LLM tool input."""
 
 import re
+from datetime import datetime, timezone
 
 
 MAX_NAME_LENGTH = 100
@@ -120,9 +121,19 @@ def validate_scheduled_time(value: object) -> tuple[str, str | None]:
     )
     if error:
         return "", error
-    if not (_words(scheduled_time) & DATE_TIME_WORDS or re.search(r"\d", scheduled_time)):
-        return "", "Scheduled time must contain a clear date or time."
-    return scheduled_time, None
+    try:
+        parsed_time = datetime.fromisoformat(scheduled_time.replace("Z", "+00:00"))
+    except ValueError:
+        return "", (
+            "Scheduled time must use ISO-8601 format, for example "
+            "2026-12-20T10:30:00Z."
+        )
+    if parsed_time.tzinfo is None:
+        return "", "Scheduled time must include a timezone, such as Z or +05:30."
+    normalized_time = parsed_time.astimezone(timezone.utc).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
+    return normalized_time, None
 
 
 def validate_candidate_email(value: object) -> tuple[str, str | None]:
