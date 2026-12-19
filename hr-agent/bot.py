@@ -22,7 +22,7 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
 from failure_handler import STTFailureHandler
-from latency import LatencyProbe, new_session_id
+from latency import PipecatMetricsLogger, new_session_id
 from prompts import HR_SYSTEM_PROMPT
 from schemas import HR_TOOLS
 
@@ -74,18 +74,15 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
     timings: dict[str, object] = {"turn_id": 0}
     session_id = new_session_id()
     timings["stt_failure_count"] = 0
+    metrics_logger = PipecatMetricsLogger(session_id)
 
     pipeline = Pipeline(
         [
             transport.input(),
             stt,
-            LatencyProbe("stt", timings, session_id),
             context_aggregator.user(),
-            LatencyProbe("turn", timings, session_id),
             llm,
-            LatencyProbe("llm", timings, session_id),
             tts,
-            LatencyProbe("tts", timings, session_id),
             transport.output(),
             context_aggregator.assistant(),
         ]
@@ -99,6 +96,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             audio_in_sample_rate=16000,
             audio_out_sample_rate=24000,
         ),
+        observers=metrics_logger.observers(),
     )
     stt_failure_handler = STTFailureHandler(
         task=task,
