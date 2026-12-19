@@ -3,7 +3,7 @@
 import json
 
 from loguru import logger
-from pipecat.frames.frames import EndFrame, TTSSpeakFrame
+from pipecat.frames.frames import EndFrame, OutputTransportMessageFrame, TTSSpeakFrame
 
 import db
 
@@ -30,6 +30,25 @@ class STTFailureHandler:
         """Keep a bounded, text-only snapshot for future resume support."""
         return json.dumps(self._context.messages[-20:], default=str)
 
+    def _frontend_error_frame(self, message: str, *, retryable: bool):
+        """Send a safe, structured STT error to the browser UI."""
+        failure_count = int(self._timings.get("stt_failure_count", 0))
+        return OutputTransportMessageFrame(
+            message={
+                "label": "rtvi-ai",
+                "type": "error",
+                "id": f"stt-failure-{failure_count}",
+                "data": {
+                    "error": message,
+                    "message": message,
+                    "source": "stt",
+                    "failure_count": failure_count,
+                    "retryable": retryable,
+                    "fatal": not retryable,
+                },
+            }
+        )
+
     async def handle(self, stt_service, error) -> None:
         failure_count = int(self._timings.get("stt_failure_count", 0)) + 1
         self._timings["stt_failure_count"] = failure_count
@@ -40,6 +59,10 @@ class STTFailureHandler:
         if failure_count < self._max_failures:
             await self._task.queue_frames(
                 [
+                    self._frontend_error_frame(
+                        "I'm having trouble understanding you. Please repeat.",
+                        retryable=True,
+                    ),
                     TTSSpeakFrame(
                         text="I'm having trouble understanding you. Please repeat."
                     )
@@ -59,6 +82,10 @@ class STTFailureHandler:
         )
         await self._task.queue_frames(
             [
+                self._frontend_error_frame(
+                    "The voice service is unavailable. Your progress was saved, and the conversation is ending.",
+                    retryable=False,
+                ),
                 TTSSpeakFrame(
                     text=(
                         "I'm having a technical issue. I saved your progress, "
