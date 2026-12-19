@@ -39,6 +39,7 @@ export default function App() {
         },
         onUserInput: (data) => {
           if (data?.final && data?.text?.trim()) {
+            setError("");
             setTranscript((prev) => [
               ...prev,
               { speaker: "Candidate", text: data.text.trim() },
@@ -57,13 +58,16 @@ export default function App() {
           }
         },
         onError: (msg) => {
+          const errorData = msg?.data || {};
           const errText =
-            msg?.data?.error ||
-            msg?.data?.message ||
+            errorData.error ||
+            errorData.message ||
             msg?.message ||
             "Connection or bot error";
-          setStatus("disconnected");
           setError(errText);
+          if (errorData.fatal || errorData.retryable === false) {
+            setStatus("disconnected");
+          }
         },
       },
     });
