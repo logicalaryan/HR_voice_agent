@@ -23,7 +23,13 @@ schedule_interview_schema = FunctionSchema(
     description="Schedule a follow-up interview with the hiring team.",
     properties={
         "candidate_name": {"type": "string", "description": "The full name of the candidate."},
-        "scheduled_time": {"type": "string", "description": "The agreed date and time for the interview."},
+        "scheduled_time": {
+            "type": "string",
+            "description": (
+                "The agreed interview time in ISO-8601 format with a timezone, "
+                "for example 2026-12-20T10:30:00Z."
+            ),
+        },
         "candidate_email": {"type": "string", "description": "The candidate's email address if provided."},
         "notes": {"type": "string", "description": "Optional notes about the role or screening outcome."},
     },
