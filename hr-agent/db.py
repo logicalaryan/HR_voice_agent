@@ -23,7 +23,7 @@ def _get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Create SQLite tables for candidate answers and scheduled interviews."""
+    """Create SQLite tables for candidate answers, interviews, and sessions."""
     with _get_connection() as conn:
         conn.execute(
             """
@@ -45,6 +45,21 @@ def init_db() -> None:
                 scheduled_time TEXT NOT NULL,
                 notes TEXT,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_sessions (
+                session_id TEXT PRIMARY KEY,
+                candidate_name TEXT,
+                status TEXT NOT NULL,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                last_successful_action TEXT,
+                failure_reason TEXT,
+                conversation_state TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             )
             """
         )
@@ -84,3 +99,46 @@ def schedule_interview(
         )
         conn.commit()
         return int(cursor.lastrowid)
+
+
+def save_interview_session(
+    session_id: str,
+    status: str,
+    retry_count: int,
+    conversation_state: str,
+    candidate_name: str = "",
+    last_successful_action: str = "",
+    failure_reason: str = "",
+) -> None:
+    """Save a resumable interview snapshot without storing audio data."""
+    now = datetime.now(timezone.utc).isoformat()
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO interview_sessions (
+                session_id, candidate_name, status, retry_count,
+                last_successful_action, failure_reason, conversation_state,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                candidate_name = excluded.candidate_name,
+                status = excluded.status,
+                retry_count = excluded.retry_count,
+                last_successful_action = excluded.last_successful_action,
+                failure_reason = excluded.failure_reason,
+                conversation_state = excluded.conversation_state,
+                updated_at = excluded.updated_at
+            """,
+            (
+                session_id,
+                candidate_name,
+                status,
+                retry_count,
+                last_successful_action,
+                failure_reason,
+                conversation_state,
+                now,
+                now,
+            ),
+        )
+        conn.commit()

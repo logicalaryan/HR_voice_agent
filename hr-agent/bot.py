@@ -21,6 +21,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
+from failure_handler import STTFailureHandler
 from latency import LatencyProbe, new_session_id
 from prompts import HR_SYSTEM_PROMPT
 from schemas import HR_TOOLS
@@ -72,6 +73,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
     )
     timings: dict[str, object] = {"turn_id": 0}
     session_id = new_session_id()
+    timings["stt_failure_count"] = 0
 
     pipeline = Pipeline(
         [
@@ -98,11 +100,22 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             audio_out_sample_rate=24000,
         ),
     )
+    stt_failure_handler = STTFailureHandler(
+        task=task,
+        context=context,
+        session_id=session_id,
+        timings=timings,
+        max_failures=3,
+    )
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         logger.info(f"Client connected: {client}")
         await task.queue_frames([LLMRunFrame()])
+
+    @stt.event_handler("on_connection_error")
+    async def on_stt_connection_error(stt_service, error):
+        await stt_failure_handler.handle(stt_service, error)
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):

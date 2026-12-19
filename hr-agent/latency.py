@@ -62,6 +62,7 @@ class LatencyProbe(FrameProcessor):
             and isinstance(frame, TranscriptionFinalizedFrame)
             and self._timings.get("stt_final") is None
         ):
+            self._timings["stt_failure_count"] = 0
             self._timings["stt_final"] = now
             self._record("stt_final", now, self._timings.get("user_stopped"))
         elif (
