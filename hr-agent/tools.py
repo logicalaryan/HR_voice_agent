@@ -2,6 +2,7 @@ from loguru import logger
 from pipecat.services.llm_service import FunctionCallParams
 
 import db
+from interview_flow import InterviewFlow
 from validate import (
     validate_candidate_email,
     validate_candidate_name,
@@ -36,11 +37,24 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
         await _reject(params, error)
         return
 
+    flow = None
+    if isinstance(params.app_resources, dict):
+        flow = params.app_resources.get("interview_flow")
+    if isinstance(flow, InterviewFlow) and flow.is_duplicate_question(question):
+        await _reject(
+            params,
+            "This question was already asked. Keep the answer, but ask the next "
+            "screening question instead.",
+        )
+        return
+
     row_id = db.save_candidate_answer(
         candidate_name=candidate_name,
         question=question,
         answer=answer,
     )
+    if isinstance(flow, InterviewFlow):
+        flow.record_question(question)
     logger.info(f"Saved candidate answer #{row_id} for {candidate_name}")
     await params.result_callback(
         {
