@@ -169,3 +169,19 @@ def save_interview_session(
             ),
         )
         conn.commit()
+
+
+def load_interview_session(session_id: str) -> dict | None:
+    """Load one saved interview session for the resume API."""
+    with _get_connection() as conn:
+        row = conn.execute(
+            f"""
+            SELECT session_id, candidate_name, status, retry_count,
+                   last_successful_action, failure_reason,
+                   conversation_state, created_at, updated_at
+            FROM {INTERVIEW_SESSIONS_TABLE}
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    return dict(row) if row else None

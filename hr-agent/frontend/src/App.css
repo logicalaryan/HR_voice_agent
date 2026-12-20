@@ -87,6 +87,13 @@ body {
   color: #ffffff;
 }
 
+.session-input {
+  min-width: 180px;
+  padding: 0.6rem;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+}
+
 .error {
   color: #b91c1c;
   background: #fef2f2;

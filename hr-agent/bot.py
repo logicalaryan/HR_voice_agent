@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -26,13 +27,17 @@ from interview_flow import InterviewFlow
 from language_guard import EnglishTranscriptGuard
 from latency import PipecatMetricsLogger, new_session_id
 from prompts import HR_SYSTEM_PROMPT
+import resume_api  # noqa: F401 - registers the resume route with Pipecat's FastAPI app
 from schemas import HR_TOOLS
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH, override=True)
 
 
-async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTransport]:
+async def build_pipeline(
+    transport: BaseTransport,
+    restored_messages: list[dict] | None = None,
+) -> tuple[PipelineTask, BaseTransport]:
     """Build the shared HR voice pipeline for web or phone transports."""
     load_dotenv(ENV_PATH, override=True)
     db.init_db()
@@ -68,8 +73,20 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
         ),
     )
 
+    messages = [{"role": "system", "content": HR_SYSTEM_PROMPT}]
+    if restored_messages:
+        messages = restored_messages
+        messages.append(
+            {
+                "role": "system",
+                "content": (
+                    "This is a resumed interview. Continue naturally from the saved "
+                    "conversation and ask only the next unanswered question."
+                ),
+            }
+        )
     context = LLMContext(
-        messages=[{"role": "system", "content": HR_SYSTEM_PROMPT}],
+        messages=messages,
         tools=HR_TOOLS,
     )
     context_aggregator = LLMContextAggregatorPair(
@@ -160,7 +177,29 @@ async def bot(runner_args: RunnerArguments) -> None:
             "Use -t webrtc for SmallWebRTCTransport."
         )
 
-    task, _ = await build_pipeline(transport)
+    restored_messages = None
+    if isinstance(runner_args.body, dict):
+        resume_session_id = str(runner_args.body.get("resume_session_id", "")).strip()
+        if resume_session_id:
+            saved_session = db.load_interview_session(resume_session_id)
+            if saved_session is None:
+                logger.warning(f"Resume session not found: {resume_session_id}")
+            else:
+                try:
+                    raw_messages = json.loads(saved_session["conversation_state"])
+                    if isinstance(raw_messages, list) and all(
+                        isinstance(message, dict)
+                        and message.get("role") in {"system", "user", "assistant"}
+                        and isinstance(message.get("content"), str)
+                        for message in raw_messages
+                    ):
+                        restored_messages = raw_messages
+                    else:
+                        logger.warning("Saved resume state has an invalid message format")
+                except (TypeError, json.JSONDecodeError):
+                    logger.warning("Saved resume state is not valid JSON")
+
+    task, _ = await build_pipeline(transport, restored_messages=restored_messages)
     runner = PipelineRunner(handle_sigint=runner_args.handle_sigint)
     await runner.run(task)
 
