@@ -72,9 +72,12 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             vad_analyzer=SileroVADAnalyzer(),
         ),
     )
-    timings: dict[str, object] = {"turn_id": 0}
+    timings: dict[str, object] = {
+        "turn_id": 0,
+        "stt_failure_count": 0,
+        "stt_reconnect_attempts": 0,
+    }
     session_id = new_session_id()
-    timings["stt_failure_count"] = 0
     metrics_logger = PipecatMetricsLogger(session_id)
     stt_recovery_observer = STTRecoveryObserver(timings)
     interview_flow = InterviewFlow()

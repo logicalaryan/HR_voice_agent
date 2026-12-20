@@ -1,5 +1,6 @@
 """Failure and recovery behavior for the real-time voice session."""
 
+import asyncio
 import json
 
 from loguru import logger
@@ -29,6 +30,7 @@ class STTRecoveryObserver(BaseObserver):
             and data.frame.text.strip()
         ):
             self._timings["stt_failure_count"] = 0
+            self._timings["stt_reconnect_attempts"] = 0
 
 
 class STTFailureHandler:
@@ -48,6 +50,20 @@ class STTFailureHandler:
         self._session_id = session_id
         self._timings = timings
         self._max_failures = max_failures
+
+    async def _reconnect_stt(self, stt_service, attempt: int) -> None:
+        """Request the service's reconnect path after a bounded backoff."""
+        delay_seconds = 2 ** (attempt - 1)
+        logger.warning(
+            f"Waiting {delay_seconds}s before STT reconnect attempt {attempt}/2"
+        )
+        await asyncio.sleep(delay_seconds)
+
+        reconnect = getattr(stt_service, "_request_reconnect", None)
+        if callable(reconnect):
+            await reconnect()
+        else:
+            logger.error("STT service does not expose a reconnect method")
 
     def _conversation_snapshot(self) -> str:
         """Keep a bounded, text-only snapshot for future resume support."""
@@ -80,6 +96,11 @@ class STTFailureHandler:
         )
 
         if failure_count < self._max_failures:
+            reconnect_attempt = int(
+                self._timings.get("stt_reconnect_attempts", 0)
+            ) + 1
+            self._timings["stt_reconnect_attempts"] = reconnect_attempt
+            await self._reconnect_stt(stt_service, reconnect_attempt)
             await self._task.queue_frames(
                 [
                     self._frontend_error_frame(
