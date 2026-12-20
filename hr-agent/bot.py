@@ -125,6 +125,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info(f"Client disconnected: {client}")
+        await metrics_logger.shutdown()
         await task.cancel()
 
     @task.event_handler("on_pipeline_error")
