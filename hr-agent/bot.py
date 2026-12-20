@@ -21,7 +21,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
-from failure_handler import STTFailureHandler
+from failure_handler import STTFailureHandler, STTRecoveryObserver
 from interview_flow import InterviewFlow
 from latency import PipecatMetricsLogger, new_session_id
 from prompts import HR_SYSTEM_PROMPT
@@ -76,6 +76,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
     session_id = new_session_id()
     timings["stt_failure_count"] = 0
     metrics_logger = PipecatMetricsLogger(session_id)
+    stt_recovery_observer = STTRecoveryObserver(timings)
     interview_flow = InterviewFlow()
 
     pipeline = Pipeline(
@@ -98,7 +99,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
             audio_in_sample_rate=16000,
             audio_out_sample_rate=24000,
         ),
-        observers=metrics_logger.observers(),
+        observers=[*metrics_logger.observers(), stt_recovery_observer],
         app_resources={"interview_flow": interview_flow},
     )
     stt_failure_handler = STTFailureHandler(

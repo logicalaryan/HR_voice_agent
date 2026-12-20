@@ -3,9 +3,32 @@
 import json
 
 from loguru import logger
-from pipecat.frames.frames import EndFrame, OutputTransportMessageFrame, TTSSpeakFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    OutputTransportMessageFrame,
+    TTSSpeakFrame,
+    TranscriptionFrame,
+)
+from pipecat.observers.base_observer import BaseObserver, FramePushed
+from pipecat.processors.frame_processor import FrameDirection
 
 import db
+
+
+class STTRecoveryObserver(BaseObserver):
+    """Reset consecutive STT failures after a valid transcript arrives."""
+
+    def __init__(self, timings: dict[str, object]):
+        super().__init__(observe_every_push=False)
+        self._timings = timings
+
+    async def on_push_frame(self, data: FramePushed):
+        if (
+            data.direction == FrameDirection.DOWNSTREAM
+            and isinstance(data.frame, TranscriptionFrame)
+            and data.frame.text.strip()
+        ):
+            self._timings["stt_failure_count"] = 0
 
 
 class STTFailureHandler:
