@@ -11,6 +11,21 @@ export default function App() {
   const clientRef = useRef(null);
   const audioRef = useRef(null);
 
+  const clearAudioOutput = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.pause();
+    audio.srcObject = null;
+    audio.load();
+  };
+
+  const clearDisconnectedSession = () => {
+    clearAudioOutput();
+    setStatus("disconnected");
+    setIsMicMuted(false);
+    setTranscript([]);
+  };
+
   useEffect(() => {
     const client = new PipecatClient({
       transport: new SmallWebRTCTransport(),
@@ -22,8 +37,15 @@ export default function App() {
           setError("");
         },
         onDisconnected: () => {
-          setStatus("disconnected");
-          setIsMicMuted(false);
+          clearDisconnectedSession();
+        },
+        onTransportStateChanged: (transportState) => {
+          if (transportState === "error") {
+            clearDisconnectedSession();
+            setError("The connection to the voice agent was lost.");
+          } else if (transportState === "disconnected") {
+            clearDisconnectedSession();
+          }
         },
         onTrackStarted: (track, participant) => {
           if (!participant?.local && track.kind === "audio" && audioRef.current) {
@@ -66,7 +88,7 @@ export default function App() {
             "Connection or bot error";
           setError(errText);
           if (errorData.fatal || errorData.retryable === false) {
-            setStatus("disconnected");
+            clearDisconnectedSession();
           }
         },
       },
@@ -75,6 +97,7 @@ export default function App() {
     clientRef.current = client;
 
     return () => {
+      clearAudioOutput();
       client.disconnect().catch(() => {});
     };
   }, []);
