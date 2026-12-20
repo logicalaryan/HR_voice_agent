@@ -82,12 +82,18 @@ export default function App() {
         },
         onError: (msg) => {
           const errorData = msg?.data || {};
+          const statusCode = errorData.code || msg?.code || msg?.status_code;
+          const source = errorData.source || msg?.source;
           const errText =
             errorData.error ||
             errorData.message ||
             msg?.message ||
             "Connection or bot error";
-          setError(errText);
+          const details = [
+            source,
+            statusCode ? `code ${statusCode}` : null,
+          ].filter(Boolean).join(", ");
+          setError(details ? `${errText} (${details})` : errText);
           if (errorData.fatal || errorData.retryable === false) {
             clearDisconnectedSession();
           }

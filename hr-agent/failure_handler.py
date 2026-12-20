@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 from loguru import logger
 from pipecat.frames.frames import (
@@ -14,6 +15,19 @@ from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.processors.frame_processor import FrameDirection
 
 import db
+
+
+def _status_code(error) -> int | None:
+    """Extract a useful HTTP or WebSocket code from a provider error."""
+    for attribute in ("status_code", "code", "status"):
+        value = getattr(error, attribute, None)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.isdigit():
+            return int(value)
+
+    match = re.search(r"\b(\d{3,4})\b", str(error))
+    return int(match.group(1)) if match else None
 
 
 class STTRecoveryObserver(BaseObserver):
@@ -69,7 +83,9 @@ class STTFailureHandler:
         """Keep a bounded, text-only snapshot for future resume support."""
         return json.dumps(self._context.messages[-20:], default=str)
 
-    def _frontend_error_frame(self, message: str, *, retryable: bool):
+    def _frontend_error_frame(
+        self, message: str, *, retryable: bool, code: int | None = None
+    ):
         """Send a safe, structured STT error to the browser UI."""
         failure_count = int(self._timings.get("stt_failure_count", 0))
         return OutputTransportMessageFrame(
@@ -81,6 +97,7 @@ class STTFailureHandler:
                     "error": message,
                     "message": message,
                     "source": "stt",
+                    "code": code,
                     "failure_count": failure_count,
                     "retryable": retryable,
                     "fatal": not retryable,
@@ -91,8 +108,10 @@ class STTFailureHandler:
     async def handle(self, stt_service, error) -> None:
         failure_count = int(self._timings.get("stt_failure_count", 0)) + 1
         self._timings["stt_failure_count"] = failure_count
+        code = _status_code(error)
         logger.error(
-            f"STT failure {failure_count}/{self._max_failures}: {error}"
+            f"SERVICE_STATUS service=DeepgramSTT status=failed code={code or 'unknown'} "
+            f"failure={failure_count}/{self._max_failures} message={error}"
         )
 
         if failure_count < self._max_failures:
@@ -106,6 +125,7 @@ class STTFailureHandler:
                     self._frontend_error_frame(
                         "I'm having trouble understanding you. Please repeat.",
                         retryable=True,
+                        code=code,
                     ),
                     TTSSpeakFrame(
                         text="I'm having trouble understanding you. Please repeat."
@@ -129,6 +149,7 @@ class STTFailureHandler:
                 self._frontend_error_frame(
                     "The voice service is unavailable. Your progress was saved, and the conversation is ending.",
                     retryable=False,
+                    code=code,
                 ),
                 TTSSpeakFrame(
                     text=(
