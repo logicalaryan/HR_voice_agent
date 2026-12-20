@@ -95,6 +95,9 @@ def _answer_is_related_to_question(question: str, answer: str) -> bool:
 def validate_interview_question_and_answer(
     question: object, answer: object
 ) -> tuple[str, str, str | None]:
+    raw_question = _clean(question)
+    if raw_question and not _is_english_text(raw_question):
+        return "", "", "Please ask the question in English only."
     clean_question, error = _validate_required_text(
         "Question", question, MAX_QUESTION_LENGTH
     )
@@ -103,6 +106,9 @@ def validate_interview_question_and_answer(
     if not _words(clean_question) & INTERVIEW_CONTEXT_WORDS:
         return "", "", "Question must be related to the HR interview."
 
+    raw_answer = _clean(answer)
+    if raw_answer and not _is_english_text(raw_answer):
+        return "", "", "Please answer in English only."
     clean_answer, error = _validate_required_text(
         "Answer", answer, MAX_ANSWER_LENGTH
     )

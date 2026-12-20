@@ -2,6 +2,7 @@ from loguru import logger
 from pipecat.services.llm_service import FunctionCallParams
 
 import db
+from interview_flow import InterviewFlow
 from validate import (
     validate_candidate_email,
     validate_candidate_name,
@@ -17,8 +18,8 @@ async def _reject(params: FunctionCallParams, reason: str) -> None:
     await params.result_callback({"status": "rejected", "reason": reason})
 
 
-async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
-    """Validate and save a candidate's screening answer to SQLite."""
+async def record_interview_answer_handler(params: FunctionCallParams) -> None:
+    """Validate and record a candidate's interview answer in SQLite."""
     arguments = params.arguments
     if not isinstance(arguments, dict):
         await _reject(params, "Tool arguments must be a JSON object.")
@@ -36,11 +37,24 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
         await _reject(params, error)
         return
 
-    row_id = db.save_candidate_answer(
+    flow = None
+    if isinstance(params.app_resources, dict):
+        flow = params.app_resources.get("interview_flow")
+    if isinstance(flow, InterviewFlow) and flow.is_duplicate_question(question):
+        await _reject(
+            params,
+            "This question was already asked. Keep the answer, but ask the next "
+            "screening question instead.",
+        )
+        return
+
+    row_id = db.record_interview_answer(
         candidate_name=candidate_name,
         question=question,
         answer=answer,
     )
+    if isinstance(flow, InterviewFlow):
+        flow.record_question(question)
     logger.info(f"Saved candidate answer #{row_id} for {candidate_name}")
     await params.result_callback(
         {
@@ -51,7 +65,7 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
     )
 
 
-async def schedule_interview_handler(params: FunctionCallParams) -> None:
+async def schedule_follow_up_interview_handler(params: FunctionCallParams) -> None:
     """Validate and schedule a follow-up interview in SQLite."""
     arguments = params.arguments
     if not isinstance(arguments, dict):
@@ -80,7 +94,7 @@ async def schedule_interview_handler(params: FunctionCallParams) -> None:
         await _reject(params, error)
         return
 
-    row_id = db.schedule_interview(
+    row_id = db.schedule_follow_up_interview(
         candidate_name=candidate_name,
         scheduled_time=scheduled_time,
         candidate_email=candidate_email,

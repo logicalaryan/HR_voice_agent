@@ -7,9 +7,25 @@ export default function App() {
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [transcript, setTranscript] = useState([]);
   const [error, setError] = useState("");
+  const [resumeSessionId, setResumeSessionId] = useState("");
 
   const clientRef = useRef(null);
   const audioRef = useRef(null);
+
+  const clearAudioOutput = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.pause();
+    audio.srcObject = null;
+    audio.load();
+  };
+
+  const clearDisconnectedSession = () => {
+    clearAudioOutput();
+    setStatus("disconnected");
+    setIsMicMuted(false);
+    setTranscript([]);
+  };
 
   useEffect(() => {
     const client = new PipecatClient({
@@ -22,8 +38,15 @@ export default function App() {
           setError("");
         },
         onDisconnected: () => {
-          setStatus("disconnected");
-          setIsMicMuted(false);
+          clearDisconnectedSession();
+        },
+        onTransportStateChanged: (transportState) => {
+          if (transportState === "error") {
+            clearDisconnectedSession();
+            setError("The connection to the voice agent was lost.");
+          } else if (transportState === "disconnected") {
+            clearDisconnectedSession();
+          }
         },
         onTrackStarted: (track, participant) => {
           if (!participant?.local && track.kind === "audio" && audioRef.current) {
@@ -59,14 +82,20 @@ export default function App() {
         },
         onError: (msg) => {
           const errorData = msg?.data || {};
+          const statusCode = errorData.code || msg?.code || msg?.status_code;
+          const source = errorData.source || msg?.source;
           const errText =
             errorData.error ||
             errorData.message ||
             msg?.message ||
             "Connection or bot error";
-          setError(errText);
+          const details = [
+            source,
+            statusCode ? `code ${statusCode}` : null,
+          ].filter(Boolean).join(", ");
+          setError(details ? `${errText} (${details})` : errText);
           if (errorData.fatal || errorData.retryable === false) {
-            setStatus("disconnected");
+            clearDisconnectedSession();
           }
         },
       },
@@ -75,6 +104,7 @@ export default function App() {
     clientRef.current = client;
 
     return () => {
+      clearAudioOutput();
       client.disconnect().catch(() => {});
     };
   }, []);
@@ -103,6 +133,36 @@ export default function App() {
     setStatus("disconnected");
   };
 
+  const handleResume = async () => {
+    const sessionId = resumeSessionId.trim();
+    if (!sessionId || !clientRef.current) {
+      setError("Enter a saved session ID first.");
+      return;
+    }
+
+    setTranscript([]);
+    setError("");
+    setStatus("connecting");
+    try {
+      const response = await fetch(
+        `/api/interview-sessions/${encodeURIComponent(sessionId)}`
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || "Saved interview session not found.");
+      }
+      await clientRef.current.connect({
+        webrtcRequestParams: {
+          endpoint: "/api/offer",
+          requestData: { resume_session_id: sessionId },
+        },
+      });
+    } catch (err) {
+      setError(err?.message || "Could not resume the interview");
+      setStatus("disconnected");
+    }
+  };
+
   const handleToggleMic = () => {
     if (!clientRef.current || status !== "connected") return;
     const nextMuted = !isMicMuted;
@@ -119,13 +179,29 @@ export default function App() {
 
       <div className="controls">
         {status !== "connected" ? (
-          <button
-            className="btn primary"
-            onClick={handleConnect}
-            disabled={status === "connecting"}
-          >
-            {status === "connecting" ? "Connecting..." : "Connect"}
-          </button>
+          <>
+            <button
+              className="btn primary"
+              onClick={handleConnect}
+              disabled={status === "connecting"}
+            >
+              {status === "connecting" ? "Connecting..." : "Connect"}
+            </button>
+            <input
+              className="session-input"
+              value={resumeSessionId}
+              onChange={(event) => setResumeSessionId(event.target.value)}
+              placeholder="Saved session ID"
+              aria-label="Saved session ID"
+            />
+            <button
+              className="btn secondary"
+              onClick={handleResume}
+              disabled={status === "connecting"}
+            >
+              Resume
+            </button>
+          </>
         ) : (
           <>
             <button className="btn danger" onClick={handleDisconnect}>

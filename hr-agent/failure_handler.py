@@ -1,11 +1,50 @@
 """Failure and recovery behavior for the real-time voice session."""
 
+import asyncio
 import json
+import re
 
 from loguru import logger
-from pipecat.frames.frames import EndFrame, OutputTransportMessageFrame, TTSSpeakFrame
+from pipecat.frames.frames import (
+    EndFrame,
+    OutputTransportMessageFrame,
+    TTSSpeakFrame,
+    TranscriptionFrame,
+)
+from pipecat.observers.base_observer import BaseObserver, FramePushed
+from pipecat.processors.frame_processor import FrameDirection
 
 import db
+
+
+def _status_code(error) -> int | None:
+    """Extract a useful HTTP or WebSocket code from a provider error."""
+    for attribute in ("status_code", "code", "status"):
+        value = getattr(error, attribute, None)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.isdigit():
+            return int(value)
+
+    match = re.search(r"\b(\d{3,4})\b", str(error))
+    return int(match.group(1)) if match else None
+
+
+class STTRecoveryObserver(BaseObserver):
+    """Reset consecutive STT failures after a valid transcript arrives."""
+
+    def __init__(self, timings: dict[str, object]):
+        super().__init__(observe_every_push=False)
+        self._timings = timings
+
+    async def on_push_frame(self, data: FramePushed):
+        if (
+            data.direction == FrameDirection.DOWNSTREAM
+            and isinstance(data.frame, TranscriptionFrame)
+            and data.frame.text.strip()
+        ):
+            self._timings["stt_failure_count"] = 0
+            self._timings["stt_reconnect_attempts"] = 0
 
 
 class STTFailureHandler:
@@ -26,11 +65,27 @@ class STTFailureHandler:
         self._timings = timings
         self._max_failures = max_failures
 
+    async def _reconnect_stt(self, stt_service, attempt: int) -> None:
+        """Request the service's reconnect path after a bounded backoff."""
+        delay_seconds = 2 ** (attempt - 1)
+        logger.warning(
+            f"Waiting {delay_seconds}s before STT reconnect attempt {attempt}/2"
+        )
+        await asyncio.sleep(delay_seconds)
+
+        reconnect = getattr(stt_service, "_request_reconnect", None)
+        if callable(reconnect):
+            await reconnect()
+        else:
+            logger.error("STT service does not expose a reconnect method")
+
     def _conversation_snapshot(self) -> str:
         """Keep a bounded, text-only snapshot for future resume support."""
         return json.dumps(self._context.messages[-20:], default=str)
 
-    def _frontend_error_frame(self, message: str, *, retryable: bool):
+    def _frontend_error_frame(
+        self, message: str, *, retryable: bool, code: int | None = None
+    ):
         """Send a safe, structured STT error to the browser UI."""
         failure_count = int(self._timings.get("stt_failure_count", 0))
         return OutputTransportMessageFrame(
@@ -42,6 +97,7 @@ class STTFailureHandler:
                     "error": message,
                     "message": message,
                     "source": "stt",
+                    "code": code,
                     "failure_count": failure_count,
                     "retryable": retryable,
                     "fatal": not retryable,
@@ -52,16 +108,24 @@ class STTFailureHandler:
     async def handle(self, stt_service, error) -> None:
         failure_count = int(self._timings.get("stt_failure_count", 0)) + 1
         self._timings["stt_failure_count"] = failure_count
+        code = _status_code(error)
         logger.error(
-            f"STT failure {failure_count}/{self._max_failures}: {error}"
+            f"SERVICE_STATUS service=DeepgramSTT status=failed code={code or 'unknown'} "
+            f"failure={failure_count}/{self._max_failures} message={error}"
         )
 
         if failure_count < self._max_failures:
+            reconnect_attempt = int(
+                self._timings.get("stt_reconnect_attempts", 0)
+            ) + 1
+            self._timings["stt_reconnect_attempts"] = reconnect_attempt
+            await self._reconnect_stt(stt_service, reconnect_attempt)
             await self._task.queue_frames(
                 [
                     self._frontend_error_frame(
                         "I'm having trouble understanding you. Please repeat.",
                         retryable=True,
+                        code=code,
                     ),
                     TTSSpeakFrame(
                         text="I'm having trouble understanding you. Please repeat."
@@ -85,6 +149,7 @@ class STTFailureHandler:
                 self._frontend_error_frame(
                     "The voice service is unavailable. Your progress was saved, and the conversation is ending.",
                     retryable=False,
+                    code=code,
                 ),
                 TTSSpeakFrame(
                     text=(
