@@ -18,9 +18,9 @@ if not DB_PATH.is_absolute():
 
 # Descriptive table names make the database easier to understand and maintain.
 CANDIDATES_TABLE = "candidate_profiles"
-CANDIDATE_ANSWERS_TABLE = "candidate_screening_answers"
-SCHEDULED_INTERVIEWS_TABLE = "scheduled_interviews"
-INTERVIEW_SESSIONS_TABLE = "interview_session_states"
+INTERVIEW_ANSWERS_TABLE = "interview_answers"
+INTERVIEW_SCHEDULES_TABLE = "interview_schedules"
+INTERVIEW_SESSIONS_TABLE = "interview_sessions"
 
 
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
@@ -34,9 +34,12 @@ def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
 def _rename_legacy_tables(conn: sqlite3.Connection) -> None:
     """Rename the original generic tables without deleting existing records."""
     legacy_table_names = {
-        "candidate_answers": CANDIDATE_ANSWERS_TABLE,
-        "interviews": SCHEDULED_INTERVIEWS_TABLE,
+        "candidate_answers": INTERVIEW_ANSWERS_TABLE,
+        "candidate_screening_answers": INTERVIEW_ANSWERS_TABLE,
+        "interviews": INTERVIEW_SCHEDULES_TABLE,
+        "scheduled_interviews": INTERVIEW_SCHEDULES_TABLE,
         "interview_sessions": INTERVIEW_SESSIONS_TABLE,
+        "interview_session_states": INTERVIEW_SESSIONS_TABLE,
     }
     for old_name, new_name in legacy_table_names.items():
         if _table_exists(conn, old_name) and not _table_exists(conn, new_name):
@@ -58,8 +61,8 @@ def _column_exists(conn: sqlite3.Connection, table_name: str, column_name: str) 
 def _ensure_candidate_links(conn: sqlite3.Connection) -> None:
     """Add nullable links to existing tables without deleting old records."""
     for table_name in (
-        CANDIDATE_ANSWERS_TABLE,
-        SCHEDULED_INTERVIEWS_TABLE,
+        INTERVIEW_ANSWERS_TABLE,
+        INTERVIEW_SCHEDULES_TABLE,
         INTERVIEW_SESSIONS_TABLE,
     ):
         if _table_exists(conn, table_name) and not _column_exists(
@@ -73,8 +76,8 @@ def _ensure_candidate_links(conn: sqlite3.Connection) -> None:
 def _backfill_candidate_links(conn: sqlite3.Connection) -> None:
     """Link old rows to candidate profiles during the safe schema migration."""
     for table_name, name_column, email_column in (
-        (CANDIDATE_ANSWERS_TABLE, "candidate_name", None),
-        (SCHEDULED_INTERVIEWS_TABLE, "candidate_name", "candidate_email"),
+        (INTERVIEW_ANSWERS_TABLE, "candidate_name", None),
+        (INTERVIEW_SCHEDULES_TABLE, "candidate_name", "candidate_email"),
         (INTERVIEW_SESSIONS_TABLE, "candidate_name", None),
     ):
         if not _table_exists(conn, table_name):
@@ -161,7 +164,7 @@ def init_db() -> None:
         )
         conn.execute(
             f"""
-            CREATE TABLE IF NOT EXISTS {CANDIDATE_ANSWERS_TABLE} (
+            CREATE TABLE IF NOT EXISTS {INTERVIEW_ANSWERS_TABLE} (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 candidate_id INTEGER,
                 candidate_name TEXT NOT NULL,
@@ -174,7 +177,7 @@ def init_db() -> None:
         )
         conn.execute(
             f"""
-            CREATE TABLE IF NOT EXISTS {SCHEDULED_INTERVIEWS_TABLE} (
+            CREATE TABLE IF NOT EXISTS {INTERVIEW_SCHEDULES_TABLE} (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 candidate_id INTEGER,
                 candidate_name TEXT NOT NULL,
@@ -208,14 +211,14 @@ def init_db() -> None:
         conn.commit()
 
 
-def save_candidate_answer(candidate_name: str, question: str, answer: str) -> int:
+def record_interview_answer(candidate_name: str, question: str, answer: str) -> int:
     """Persist a candidate's screening answer and return the inserted row ID."""
     now = datetime.now(timezone.utc).isoformat()
     with _get_connection() as conn:
         candidate_id = _get_or_create_candidate(conn, candidate_name)
         cursor = conn.execute(
             f"""
-            INSERT INTO {CANDIDATE_ANSWERS_TABLE}
+            INSERT INTO {INTERVIEW_ANSWERS_TABLE}
                 (candidate_id, candidate_name, question, answer, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
@@ -225,7 +228,7 @@ def save_candidate_answer(candidate_name: str, question: str, answer: str) -> in
         return int(cursor.lastrowid)
 
 
-def schedule_interview(
+def schedule_follow_up_interview(
     candidate_name: str,
     scheduled_time: str,
     candidate_email: str = "",
@@ -237,7 +240,7 @@ def schedule_interview(
         candidate_id = _get_or_create_candidate(conn, candidate_name, candidate_email)
         cursor = conn.execute(
             f"""
-            INSERT INTO {SCHEDULED_INTERVIEWS_TABLE}
+            INSERT INTO {INTERVIEW_SCHEDULES_TABLE}
                 (candidate_id, candidate_name, candidate_email, scheduled_time, notes, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,

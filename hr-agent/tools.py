@@ -18,8 +18,8 @@ async def _reject(params: FunctionCallParams, reason: str) -> None:
     await params.result_callback({"status": "rejected", "reason": reason})
 
 
-async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
-    """Validate and save a candidate's screening answer to SQLite."""
+async def record_interview_answer_handler(params: FunctionCallParams) -> None:
+    """Validate and record a candidate's interview answer in SQLite."""
     arguments = params.arguments
     if not isinstance(arguments, dict):
         await _reject(params, "Tool arguments must be a JSON object.")
@@ -48,7 +48,7 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
         )
         return
 
-    row_id = db.save_candidate_answer(
+    row_id = db.record_interview_answer(
         candidate_name=candidate_name,
         question=question,
         answer=answer,
@@ -65,7 +65,7 @@ async def save_candidate_answer_handler(params: FunctionCallParams) -> None:
     )
 
 
-async def schedule_interview_handler(params: FunctionCallParams) -> None:
+async def schedule_follow_up_interview_handler(params: FunctionCallParams) -> None:
     """Validate and schedule a follow-up interview in SQLite."""
     arguments = params.arguments
     if not isinstance(arguments, dict):
@@ -94,7 +94,7 @@ async def schedule_interview_handler(params: FunctionCallParams) -> None:
         await _reject(params, error)
         return
 
-    row_id = db.schedule_interview(
+    row_id = db.schedule_follow_up_interview(
         candidate_name=candidate_name,
         scheduled_time=scheduled_time,
         candidate_email=candidate_email,

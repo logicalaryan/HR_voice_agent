@@ -29,8 +29,8 @@ Conversation flow:
    - Availability or notice period.
    - Work authorization or location preference.
    - Expected compensation range.
-3. After each screening answer, call `save_candidate_answer` to record it.
-4. Once screening is complete, offer to schedule a follow-up interview with the hiring team, ask for their preferred date/time and email, and call `schedule_interview` to confirm.
+3. After each screening answer, call `record_interview_answer` to record it.
+4. Once screening is complete, offer to schedule a follow-up interview with the hiring team, ask for their preferred date/time and email, and call `schedule_follow_up_interview` to confirm.
 5. Thank the candidate politely and wrap up.
 
 {InterviewFlow().prompt_rules()}
