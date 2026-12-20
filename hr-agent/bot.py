@@ -23,6 +23,7 @@ from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 import db
 from failure_handler import STTFailureHandler, STTRecoveryObserver
 from interview_flow import InterviewFlow
+from language_guard import EnglishTranscriptGuard
 from latency import PipecatMetricsLogger, new_session_id
 from prompts import HR_SYSTEM_PROMPT
 from schemas import HR_TOOLS
@@ -47,6 +48,11 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
     stt = DeepgramSTTService(
         api_key=deepgram_api_key,
         sample_rate=16000,
+        settings=DeepgramSTTService.Settings(
+            model="nova-3-general",
+            language="en-US",
+            detect_language=False,
+        ),
     )
     llm = GoogleLLMService(
         api_key=gemini_api_key,
@@ -86,6 +92,7 @@ async def build_pipeline(transport: BaseTransport) -> tuple[PipelineTask, BaseTr
         [
             transport.input(),
             stt,
+            EnglishTranscriptGuard(),
             context_aggregator.user(),
             llm,
             tts,
