@@ -56,7 +56,6 @@ async def build_pipeline(
         settings=DeepgramSTTService.Settings(
             model="nova-3-general",
             language="en-US",
-            detect_language=False,
         ),
     )
     llm = GoogleLLMService(
