@@ -11,6 +11,63 @@ export default function App() {
 
   const clientRef = useRef(null);
   const audioRef = useRef(null);
+  const audioTrackRef = useRef(null);
+  const audioWatchdogRef = useRef(null);
+  const audioMuteTimerRef = useRef(null);
+
+  const stopWebRTCAudioWatchdog = () => {
+    if (audioWatchdogRef.current) {
+      window.clearInterval(audioWatchdogRef.current);
+      audioWatchdogRef.current = null;
+    }
+    if (audioMuteTimerRef.current) {
+      window.clearTimeout(audioMuteTimerRef.current);
+      audioMuteTimerRef.current = null;
+    }
+    audioTrackRef.current = null;
+  };
+
+  const reportWebRTCFailure = (message) => {
+    stopWebRTCAudioWatchdog();
+    clearAudioOutput();
+    setStatus("disconnected");
+    setIsMicMuted(false);
+    setError(message);
+    clientRef.current?.disconnect().catch(() => {});
+  };
+
+  const startWebRTCAudioWatchdog = (track) => {
+    stopWebRTCAudioWatchdog();
+    audioTrackRef.current = track;
+
+    const reportIfStillMuted = () => {
+      if (audioTrackRef.current?.muted) {
+        reportWebRTCFailure(
+          "WebRTC audio stopped for 10 seconds. The agent connection was closed."
+        );
+      }
+    };
+
+    track.onended = () => {
+      reportWebRTCFailure("WebRTC audio ended. The agent connection was closed.");
+    };
+    track.onmute = () => {
+      if (audioMuteTimerRef.current) window.clearTimeout(audioMuteTimerRef.current);
+      audioMuteTimerRef.current = window.setTimeout(reportIfStillMuted, 10000);
+    };
+    track.onunmute = () => {
+      if (audioMuteTimerRef.current) {
+        window.clearTimeout(audioMuteTimerRef.current);
+        audioMuteTimerRef.current = null;
+      }
+    };
+
+    audioWatchdogRef.current = window.setInterval(() => {
+      if (track.readyState === "ended") {
+        reportWebRTCFailure("WebRTC audio ended. The agent connection was closed.");
+      }
+    }, 2000);
+  };
 
   const clearAudioOutput = () => {
     const audio = audioRef.current;
@@ -21,6 +78,7 @@ export default function App() {
   };
 
   const clearDisconnectedSession = () => {
+    stopWebRTCAudioWatchdog();
     clearAudioOutput();
     setStatus("disconnected");
     setIsMicMuted(false);
@@ -50,6 +108,7 @@ export default function App() {
         },
         onTrackStarted: (track, participant) => {
           if (!participant?.local && track.kind === "audio" && audioRef.current) {
+            startWebRTCAudioWatchdog(track);
             const audio = audioRef.current;
             audio.srcObject = new MediaStream([track]);
             audio.play().catch((playError) => {
@@ -104,6 +163,7 @@ export default function App() {
     clientRef.current = client;
 
     return () => {
+      stopWebRTCAudioWatchdog();
       clearAudioOutput();
       client.disconnect().catch(() => {});
     };
