@@ -22,7 +22,12 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import db
-from failure_handler import STTFailureHandler, STTRecoveryObserver
+from failure_handler import (
+    STTFailureHandler,
+    STTRecoveryObserver,
+    TTSFailureHandler,
+    TTSRecoveryObserver,
+)
 from interview_flow import InterviewFlow
 from language_guard import EnglishTranscriptGuard
 from latency import PipecatMetricsLogger, new_session_id
@@ -98,10 +103,12 @@ async def build_pipeline(
         "turn_id": 0,
         "stt_failure_count": 0,
         "stt_reconnect_attempts": 0,
+        "tts_failure_count": 0,
     }
     session_id = new_session_id()
     metrics_logger = PipecatMetricsLogger(session_id)
     stt_recovery_observer = STTRecoveryObserver(timings)
+    tts_recovery_observer = TTSRecoveryObserver(timings)
     interview_flow = InterviewFlow()
 
     pipeline = Pipeline(
@@ -125,13 +132,22 @@ async def build_pipeline(
             audio_in_sample_rate=16000,
             audio_out_sample_rate=24000,
         ),
-        observers=[*metrics_logger.observers(), stt_recovery_observer],
+        observers=[
+            *metrics_logger.observers(),
+            stt_recovery_observer,
+            tts_recovery_observer,
+        ],
         app_resources={"interview_flow": interview_flow},
     )
     stt_failure_handler = STTFailureHandler(
         task=task,
         context=context,
         session_id=session_id,
+        timings=timings,
+        max_failures=3,
+    )
+    tts_failure_handler = TTSFailureHandler(
+        task=task,
         timings=timings,
         max_failures=3,
     )
@@ -144,6 +160,10 @@ async def build_pipeline(
     @stt.event_handler("on_connection_error")
     async def on_stt_connection_error(stt_service, error):
         await stt_failure_handler.handle(stt_service, error)
+
+    @tts.event_handler("on_connection_error")
+    async def on_tts_connection_error(tts_service, error):
+        await tts_failure_handler.handle(error)
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):

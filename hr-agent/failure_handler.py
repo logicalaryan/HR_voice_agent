@@ -8,6 +8,7 @@ from loguru import logger
 from pipecat.frames.frames import (
     EndFrame,
     OutputTransportMessageFrame,
+    TTSAudioRawFrame,
     TTSSpeakFrame,
     TranscriptionFrame,
 )
@@ -45,6 +46,22 @@ class STTRecoveryObserver(BaseObserver):
         ):
             self._timings["stt_failure_count"] = 0
             self._timings["stt_reconnect_attempts"] = 0
+
+
+class TTSRecoveryObserver(BaseObserver):
+    """Reset consecutive TTS failures after real audio is produced."""
+
+    def __init__(self, timings: dict[str, object]):
+        super().__init__(observe_every_push=False)
+        self._timings = timings
+
+    async def on_push_frame(self, data: FramePushed):
+        if (
+            data.direction == FrameDirection.DOWNSTREAM
+            and isinstance(data.frame, TTSAudioRawFrame)
+            and data.frame.audio
+        ):
+            self._timings["tts_failure_count"] = 0
 
 
 class STTFailureHandler:
@@ -158,5 +175,50 @@ class STTFailureHandler:
                     )
                 ),
                 EndFrame(),
+            ]
+        )
+
+
+class TTSFailureHandler:
+    """Report TTS failures and end a silent session after repeated failures."""
+
+    def __init__(self, *, task, timings: dict[str, object], max_failures: int = 3):
+        self._task = task
+        self._timings = timings
+        self._max_failures = max_failures
+
+    async def handle(self, error) -> None:
+        failure_count = int(self._timings.get("tts_failure_count", 0)) + 1
+        self._timings["tts_failure_count"] = failure_count
+        code = _status_code(error)
+        retryable = failure_count < self._max_failures
+        message = (
+            "The agent audio service is reconnecting. Please wait a moment."
+            if retryable
+            else "The agent audio service is unavailable. Please reconnect and try again."
+        )
+        logger.error(
+            f"SERVICE_STATUS service=DeepgramTTS status=failed code={code or 'unknown'} "
+            f"failure={failure_count}/{self._max_failures} message={error}"
+        )
+        await self._task.queue_frames(
+            [
+                OutputTransportMessageFrame(
+                    message={
+                        "label": "rtvi-ai",
+                        "type": "error",
+                        "id": f"tts-failure-{failure_count}",
+                        "data": {
+                            "error": message,
+                            "message": message,
+                            "source": "tts",
+                            "code": code,
+                            "failure_count": failure_count,
+                            "retryable": retryable,
+                            "fatal": not retryable,
+                        },
+                    }
+                ),
+                *([EndFrame()] if not retryable else []),
             ]
         )
