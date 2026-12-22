@@ -104,6 +104,7 @@ async def build_pipeline(
         "stt_failure_count": 0,
         "stt_reconnect_attempts": 0,
         "tts_failure_count": 0,
+        "pending_tts_text": "",
     }
     session_id = new_session_id()
     metrics_logger = PipecatMetricsLogger(session_id)
@@ -148,6 +149,8 @@ async def build_pipeline(
     )
     tts_failure_handler = TTSFailureHandler(
         task=task,
+        context=context,
+        session_id=session_id,
         timings=timings,
         max_failures=3,
     )
@@ -163,7 +166,7 @@ async def build_pipeline(
 
     @tts.event_handler("on_connection_error")
     async def on_tts_connection_error(tts_service, error):
-        await tts_failure_handler.handle(error)
+        await tts_failure_handler.handle(tts_service, error)
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
@@ -205,7 +208,13 @@ async def bot(runner_args: RunnerArguments) -> None:
                 logger.warning(f"Resume session not found: {resume_session_id}")
             else:
                 try:
-                    raw_messages = json.loads(saved_session["conversation_state"])
+                    saved_state = json.loads(saved_session["conversation_state"])
+                    saved_summary = ""
+                    if isinstance(saved_state, dict):
+                        saved_summary = str(saved_state.get("summary", "")).strip()
+                        raw_messages = saved_state.get("messages", [])
+                    else:
+                        raw_messages = saved_state
                     if isinstance(raw_messages, list) and all(
                         isinstance(message, dict)
                         and message.get("role") in {"system", "user", "assistant"}
@@ -213,6 +222,14 @@ async def bot(runner_args: RunnerArguments) -> None:
                         for message in raw_messages
                     ):
                         restored_messages = raw_messages
+                        if saved_summary:
+                            restored_messages.insert(
+                                0,
+                                {
+                                    "role": "system",
+                                    "content": f"Saved interview summary:\n{saved_summary}",
+                                },
+                            )
                     else:
                         logger.warning("Saved resume state has an invalid message format")
                 except (TypeError, json.JSONDecodeError):
