@@ -112,6 +112,7 @@ async def build_pipeline(
     }
     session_id = new_session_id()
     metrics_logger = PipecatMetricsLogger(session_id)
+    heartbeat_task: asyncio.Task | None = None
     stt_recovery_observer = STTRecoveryObserver(timings)
     tts_recovery_observer = TTSRecoveryObserver(timings)
     interview_flow = InterviewFlow()
@@ -172,7 +173,31 @@ async def build_pipeline(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
+        nonlocal heartbeat_task
         logger.info(f"Client connected: {client}")
+        if heartbeat_task and not heartbeat_task.done():
+            heartbeat_task.cancel()
+
+        async def send_heartbeat() -> None:
+            try:
+                while not timings.get("client_disconnected"):
+                    await asyncio.sleep(5)
+                    if timings.get("client_disconnected"):
+                        return
+                    await task.queue_frames(
+                        [
+                            OutputTransportMessageFrame(
+                                message={
+                                    "label": "rtvi-ai",
+                                    "type": "server-message",
+                                    "data": {"event": "heartbeat"},
+                                }
+                            )
+                        ]
+                    )
+            except asyncio.CancelledError:
+                return
+
         await task.queue_frames(
             [
                 OutputTransportMessageFrame(
@@ -192,6 +217,7 @@ async def build_pipeline(
                         "data": {
                             "event": "service_health",
                             "services": {
+                                "backend": "ready",
                                 "stt": "ready",
                                 "gemini": "ready",
                                 "tts": "ready",
@@ -202,6 +228,7 @@ async def build_pipeline(
                 LLMRunFrame(),
             ]
         )
+        heartbeat_task = asyncio.create_task(send_heartbeat())
 
     @stt.event_handler("on_connection_error")
     async def on_stt_connection_error(stt_service, error):
@@ -213,8 +240,12 @@ async def build_pipeline(
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
+        nonlocal heartbeat_task
         logger.info(f"Client disconnected: {client}")
         timings["client_disconnected"] = True
+        if heartbeat_task and not heartbeat_task.done():
+            heartbeat_task.cancel()
+            heartbeat_task = None
         save_session_checkpoint(
             session_id=session_id,
             context=context,
