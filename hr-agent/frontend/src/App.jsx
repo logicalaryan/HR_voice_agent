@@ -8,6 +8,7 @@ export default function App() {
   const [transcript, setTranscript] = useState([]);
   const [error, setError] = useState("");
   const [resumeSessionId, setResumeSessionId] = useState("");
+  const [sessionId, setSessionId] = useState("");
 
   const clientRef = useRef(null);
   const audioRef = useRef(null);
@@ -137,6 +138,11 @@ export default function App() {
               ...prev,
               { speaker: "HR Agent", text: data.text.trim() },
             ].slice(-100));
+          }
+        },
+        onServerMessage: (data) => {
+          if (data?.event === "session_id" && data?.session_id) {
+            setSessionId(data.session_id);
           }
         },
         onError: (msg) => {
@@ -273,6 +279,12 @@ export default function App() {
           </>
         )}
       </div>
+
+      {sessionId && (
+        <p className="session-id">
+          Session ID: <code>{sessionId}</code>
+        </p>
+      )}
 
       {error && <p className="error">{error}</p>}
 

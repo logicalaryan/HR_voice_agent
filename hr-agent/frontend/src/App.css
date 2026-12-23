@@ -94,6 +94,17 @@ body {
   border-radius: 8px;
 }
 
+.session-id {
+  margin: 0.75rem 0;
+  color: #374151;
+  font-size: 0.9rem;
+}
+
+.session-id code {
+  user-select: all;
+  font-family: monospace;
+}
+
 .error {
   color: #b91c1c;
   background: #fef2f2;

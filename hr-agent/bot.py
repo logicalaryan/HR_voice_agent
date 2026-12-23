@@ -1,3 +1,4 @@
+import asyncio
 import os
 import json
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import LLMRunFrame
+from pipecat.frames.frames import LLMRunFrame, OutputTransportMessageFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -34,8 +35,10 @@ from latency import PipecatMetricsLogger, new_session_id
 from prompts import HR_SYSTEM_PROMPT
 import resume_api  # noqa: F401 - registers the resume route with Pipecat's FastAPI app
 from schemas import HR_TOOLS
+from session_checkpoint import save_session_checkpoint
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
+DISCONNECT_GRACE_SECONDS = 5 * 60
 load_dotenv(ENV_PATH, override=True)
 
 
@@ -105,6 +108,7 @@ async def build_pipeline(
         "stt_reconnect_attempts": 0,
         "tts_failure_count": 0,
         "pending_tts_text": "",
+        "client_disconnected": False,
     }
     session_id = new_session_id()
     metrics_logger = PipecatMetricsLogger(session_id)
@@ -155,10 +159,35 @@ async def build_pipeline(
         max_failures=3,
     )
 
+    async def expire_disconnected_session() -> None:
+        await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
+        saved_session = db.load_interview_session(session_id)
+        if saved_session and saved_session["status"] == "waiting_for_candidate":
+            db.update_interview_session_status(
+                session_id,
+                "ended",
+                "Candidate did not return before the disconnect grace period expired.",
+            )
+            logger.info(f"Session expired after disconnect grace period: {session_id}")
+
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
         logger.info(f"Client connected: {client}")
-        await task.queue_frames([LLMRunFrame()])
+        await task.queue_frames(
+            [
+                OutputTransportMessageFrame(
+                    message={
+                        "label": "rtvi-ai",
+                        "type": "server-message",
+                        "data": {
+                            "event": "session_id",
+                            "session_id": session_id,
+                        },
+                    }
+                ),
+                LLMRunFrame(),
+            ]
+        )
 
     @stt.event_handler("on_connection_error")
     async def on_stt_connection_error(stt_service, error):
@@ -171,6 +200,20 @@ async def build_pipeline(
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
         logger.info(f"Client disconnected: {client}")
+        timings["client_disconnected"] = True
+        save_session_checkpoint(
+            session_id=session_id,
+            context=context,
+            timings=timings,
+            status="waiting_for_candidate",
+            retry_count=max(
+                int(timings.get("stt_failure_count", 0)),
+                int(timings.get("tts_failure_count", 0)),
+            ),
+            last_successful_action="last completed conversation turn",
+            failure_reason="Candidate disconnected; waiting for resume.",
+        )
+        asyncio.create_task(expire_disconnected_session())
         await metrics_logger.shutdown()
         await task.cancel()
 
@@ -207,6 +250,9 @@ async def bot(runner_args: RunnerArguments) -> None:
             if saved_session is None:
                 logger.warning(f"Resume session not found: {resume_session_id}")
             else:
+                db.update_interview_session_status(
+                    resume_session_id, "resumed", "Candidate resumed the interview."
+                )
                 try:
                     saved_state = json.loads(saved_session["conversation_state"])
                     saved_summary = ""
