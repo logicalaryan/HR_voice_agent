@@ -9,6 +9,16 @@ export default function App() {
   const [error, setError] = useState("");
   const [resumeSessionId, setResumeSessionId] = useState("");
   const [sessionId, setSessionId] = useState("");
+  const [serviceHealth, setServiceHealth] = useState({
+    stt: "waiting",
+    gemini: "waiting",
+    tts: "waiting",
+  });
+  const overallStatus =
+    status === "connected" &&
+    Object.values(serviceHealth).some((value) => value === "unavailable")
+      ? "degraded"
+      : status;
 
   const clientRef = useRef(null);
   const audioRef = useRef(null);
@@ -84,6 +94,15 @@ export default function App() {
     setStatus("disconnected");
     setIsMicMuted(false);
     setTranscript([]);
+    setServiceHealth({ stt: "disconnected", gemini: "disconnected", tts: "disconnected" });
+  };
+
+  const resetServiceHealth = () => {
+    setServiceHealth({ stt: "waiting", gemini: "waiting", tts: "waiting" });
+  };
+
+  const setServiceState = (service, state) => {
+    setServiceHealth((previous) => ({ ...previous, [service]: state }));
   };
 
   useEffect(() => {
@@ -95,6 +114,7 @@ export default function App() {
         onConnected: () => {
           setStatus("connected");
           setError("");
+          resetServiceHealth();
         },
         onDisconnected: () => {
           clearDisconnectedSession();
@@ -123,6 +143,7 @@ export default function App() {
         onUserInput: (data) => {
           if (data?.final && data?.text?.trim()) {
             setError("");
+            setServiceState("stt", "healthy");
             setTranscript((prev) => [
               ...prev,
               { speaker: "Candidate", text: data.text.trim() },
@@ -134,15 +155,26 @@ export default function App() {
             (!data?.spoken_status || data.spoken_status === "new") &&
             data?.text?.trim()
           ) {
+            setServiceState("gemini", "healthy");
+            setServiceState("tts", "healthy");
             setTranscript((prev) => [
               ...prev,
               { speaker: "HR Agent", text: data.text.trim() },
             ].slice(-100));
           }
         },
+        onBotLlmStarted: () => setServiceState("gemini", "working"),
+        onBotTtsStarted: () => setServiceState("tts", "working"),
+        onBotTtsStopped: () => setServiceState("tts", "healthy"),
         onServerMessage: (data) => {
           if (data?.event === "session_id" && data?.session_id) {
             setSessionId(data.session_id);
+          }
+          if (data?.event === "service_health" && data?.services) {
+            setServiceHealth((previous) => ({
+              ...previous,
+              ...data.services,
+            }));
           }
         },
         onError: (msg) => {
@@ -158,6 +190,20 @@ export default function App() {
             source,
             statusCode ? `code ${statusCode}` : null,
           ].filter(Boolean).join(", ");
+          const normalizedSource = String(source || "").toLowerCase();
+          if (normalizedSource.includes("stt")) setServiceState("stt", "unavailable");
+          if (normalizedSource.includes("tts")) setServiceState("tts", "unavailable");
+          if (normalizedSource.includes("llm") || normalizedSource.includes("gemini")) {
+            setServiceState("gemini", "unavailable");
+          }
+          if (normalizedSource === "pipeline") {
+            setServiceHealth((previous) => ({
+              ...previous,
+              stt: previous.stt === "healthy" ? previous.stt : "unavailable",
+              gemini: previous.gemini === "healthy" ? previous.gemini : "unavailable",
+              tts: previous.tts === "healthy" ? previous.tts : "unavailable",
+            }));
+          }
           setError(details ? `${errText} (${details})` : errText);
           if (errorData.fatal || errorData.retryable === false) {
             clearDisconnectedSession();
@@ -179,6 +225,7 @@ export default function App() {
     if (!clientRef.current) return;
     setTranscript([]);
     setError("");
+    resetServiceHealth();
     setStatus("connecting");
     try {
       await clientRef.current.connect({
@@ -208,6 +255,7 @@ export default function App() {
 
     setTranscript([]);
     setError("");
+    resetServiceHealth();
     setStatus("connecting");
     try {
       const response = await fetch(
@@ -240,7 +288,7 @@ export default function App() {
     <main className="container">
       <header className="header">
         <h1>HR AI Voice Agent</h1>
-        <span className={`badge ${status}`}>{status}</span>
+        <span className={`badge ${overallStatus}`}>System: {overallStatus}</span>
       </header>
 
       <div className="controls">
@@ -285,6 +333,14 @@ export default function App() {
           Session ID: <code>{sessionId}</code>
         </p>
       )}
+
+      <section className="health-box" aria-label="Service health">
+        <strong>Service health</strong>
+        <span>WebRTC: {status}</span>
+        <span>STT: {serviceHealth.stt}</span>
+        <span>Gemini: {serviceHealth.gemini}</span>
+        <span>TTS: {serviceHealth.tts}</span>
+      </section>
 
       {error && <p className="error">{error}</p>}
 

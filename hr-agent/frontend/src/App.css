@@ -52,6 +52,11 @@ body {
   color: #065f46;
 }
 
+.badge.degraded {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .controls {
   display: flex;
   gap: 0.75rem;
@@ -103,6 +108,22 @@ body {
 .session-id code {
   user-select: all;
   font-family: monospace;
+}
+
+.health-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  color: #374151;
+  font-size: 0.85rem;
+}
+
+.health-box span {
+  text-transform: capitalize;
 }
 
 .error {
