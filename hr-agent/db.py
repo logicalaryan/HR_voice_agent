@@ -312,3 +312,18 @@ def load_interview_session(session_id: str) -> dict | None:
             (session_id,),
         ).fetchone()
     return dict(row) if row else None
+
+
+def update_interview_session_status(
+    session_id: str, status: str, failure_reason: str = ""
+) -> None:
+    """Update the lifecycle status without replacing the saved checkpoint."""
+    with _get_connection() as conn:
+        conn.execute(
+            f"""
+            UPDATE {INTERVIEW_SESSIONS_TABLE}
+            SET status = ?, failure_reason = ?, updated_at = ?
+            WHERE session_id = ?
+            """,
+            (status, failure_reason, _utc_now(), session_id),
+        )

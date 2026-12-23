@@ -1,20 +1,20 @@
 """Failure and recovery behavior for the real-time voice session."""
 
-import asyncio
-import json
 import re
 
 from loguru import logger
 from pipecat.frames.frames import (
     EndFrame,
     OutputTransportMessageFrame,
+    TTSAudioRawFrame,
     TTSSpeakFrame,
+    TTSTextFrame,
     TranscriptionFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.processors.frame_processor import FrameDirection
 
-import db
+from session_checkpoint import save_session_checkpoint
 
 
 def _status_code(error) -> int | None:
@@ -47,6 +47,29 @@ class STTRecoveryObserver(BaseObserver):
             self._timings["stt_reconnect_attempts"] = 0
 
 
+class TTSRecoveryObserver(BaseObserver):
+    """Reset consecutive TTS failures after real audio is produced."""
+
+    def __init__(self, timings: dict[str, object]):
+        super().__init__(observe_every_push=False)
+        self._timings = timings
+
+    async def on_push_frame(self, data: FramePushed):
+        if (
+            data.direction == FrameDirection.DOWNSTREAM
+            and isinstance(data.frame, TTSTextFrame)
+            and data.frame.text.strip()
+        ):
+            self._timings["pending_tts_text"] = data.frame.text.strip()
+        if (
+            data.direction == FrameDirection.DOWNSTREAM
+            and isinstance(data.frame, TTSAudioRawFrame)
+            and data.frame.audio
+        ):
+            self._timings["tts_failure_count"] = 0
+            self._timings["pending_tts_text"] = ""
+
+
 class STTFailureHandler:
     """Handle consecutive STT failures without hiding them from the candidate."""
 
@@ -64,24 +87,6 @@ class STTFailureHandler:
         self._session_id = session_id
         self._timings = timings
         self._max_failures = max_failures
-
-    async def _reconnect_stt(self, stt_service, attempt: int) -> None:
-        """Request the service's reconnect path after a bounded backoff."""
-        delay_seconds = 2 ** (attempt - 1)
-        logger.warning(
-            f"Waiting {delay_seconds}s before STT reconnect attempt {attempt}/2"
-        )
-        await asyncio.sleep(delay_seconds)
-
-        reconnect = getattr(stt_service, "_request_reconnect", None)
-        if callable(reconnect):
-            await reconnect()
-        else:
-            logger.error("STT service does not expose a reconnect method")
-
-    def _conversation_snapshot(self) -> str:
-        """Keep a bounded, text-only snapshot for future resume support."""
-        return json.dumps(self._context.messages[-20:], default=str)
 
     def _frontend_error_frame(
         self, message: str, *, retryable: bool, code: int | None = None
@@ -115,11 +120,8 @@ class STTFailureHandler:
         )
 
         if failure_count < self._max_failures:
-            reconnect_attempt = int(
-                self._timings.get("stt_reconnect_attempts", 0)
-            ) + 1
-            self._timings["stt_reconnect_attempts"] = reconnect_attempt
-            await self._reconnect_stt(stt_service, reconnect_attempt)
+            if self._timings.get("client_disconnected"):
+                return
             await self._task.queue_frames(
                 [
                     self._frontend_error_frame(
@@ -134,15 +136,14 @@ class STTFailureHandler:
             )
             return
 
-        db.save_interview_session(
+        save_session_checkpoint(
             session_id=self._session_id,
+            context=self._context,
+            timings=self._timings,
             status="paused",
             retry_count=failure_count,
-            conversation_state=self._conversation_snapshot(),
             last_successful_action="last completed conversation turn",
-            failure_reason=(
-                f"STT unavailable after {failure_count} failures: {error}"
-            ),
+            failure_reason=f"STT unavailable after {failure_count} failures: {error}",
         )
         await self._task.queue_frames(
             [
@@ -158,5 +159,83 @@ class STTFailureHandler:
                     )
                 ),
                 EndFrame(),
+            ]
+        )
+
+
+class TTSFailureHandler:
+    """Report TTS failures and end a silent session after repeated failures."""
+
+    def __init__(
+        self,
+        *,
+        task,
+        context,
+        session_id: str,
+        timings: dict[str, object],
+        max_failures: int = 3,
+    ):
+        self._task = task
+        self._context = context
+        self._session_id = session_id
+        self._timings = timings
+        self._max_failures = max_failures
+
+    async def handle(self, tts_service, error) -> None:
+        if self._timings.get("client_disconnected"):
+            return
+        failure_count = int(self._timings.get("tts_failure_count", 0)) + 1
+        self._timings["tts_failure_count"] = failure_count
+        code = _status_code(error)
+        retryable = failure_count < self._max_failures
+        message = (
+            "The agent audio service is reconnecting. Please wait a moment."
+            if retryable
+            else "The agent audio service is unavailable. Please reconnect and try again."
+        )
+        logger.error(
+            f"SERVICE_STATUS service=DeepgramTTS status=failed code={code or 'unknown'} "
+            f"failure={failure_count}/{self._max_failures} message={error}"
+        )
+
+        if retryable:
+            reconnect = getattr(tts_service, "_try_reconnect", None)
+            if callable(reconnect):
+                reconnected = await reconnect(max_retries=1)
+                if self._timings.get("client_disconnected"):
+                    return
+                if reconnected and self._timings.get("pending_tts_text"):
+                    await self._task.queue_frames(
+                        [TTSSpeakFrame(text=str(self._timings["pending_tts_text"]))]
+                    )
+        else:
+            save_session_checkpoint(
+                session_id=self._session_id,
+                context=self._context,
+                timings=self._timings,
+                status="paused",
+                retry_count=failure_count,
+                last_successful_action="last completed conversation turn",
+                failure_reason=f"TTS unavailable after {failure_count} failures: {error}",
+            )
+        await self._task.queue_frames(
+            [
+                OutputTransportMessageFrame(
+                    message={
+                        "label": "rtvi-ai",
+                        "type": "error",
+                        "id": f"tts-failure-{failure_count}",
+                        "data": {
+                            "error": message,
+                            "message": message,
+                            "source": "tts",
+                            "code": code,
+                            "failure_count": failure_count,
+                            "retryable": retryable,
+                            "fatal": not retryable,
+                        },
+                    }
+                ),
+                *([EndFrame()] if not retryable else []),
             ]
         )
