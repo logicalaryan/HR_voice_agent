@@ -10,6 +10,7 @@ export default function App() {
   const [resumeSessionId, setResumeSessionId] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [serviceHealth, setServiceHealth] = useState({
+    backend: "waiting",
     stt: "waiting",
     gemini: "waiting",
     tts: "waiting",
@@ -25,6 +26,32 @@ export default function App() {
   const audioTrackRef = useRef(null);
   const audioWatchdogRef = useRef(null);
   const audioMuteTimerRef = useRef(null);
+  const heartbeatWatchdogRef = useRef(null);
+  const lastHeartbeatRef = useRef(0);
+  const lastBotAudioRef = useRef(0);
+  const botAudioSeenRef = useRef(false);
+  const botSpeakingRef = useRef(false);
+
+  const stopHeartbeatWatchdog = () => {
+    if (heartbeatWatchdogRef.current) {
+      window.clearInterval(heartbeatWatchdogRef.current);
+      heartbeatWatchdogRef.current = null;
+    }
+  };
+
+  const startHeartbeatWatchdog = () => {
+    stopHeartbeatWatchdog();
+    lastHeartbeatRef.current = Date.now();
+    heartbeatWatchdogRef.current = window.setInterval(() => {
+      if (Date.now() - lastHeartbeatRef.current > 12000) {
+        stopHeartbeatWatchdog();
+        setServiceState("backend", "unavailable");
+        reportWebRTCFailure(
+          "The backend stopped responding for 12 seconds. The agent connection was closed."
+        );
+      }
+    }, 2000);
+  };
 
   const stopWebRTCAudioWatchdog = () => {
     if (audioWatchdogRef.current) {
@@ -36,10 +63,13 @@ export default function App() {
       audioMuteTimerRef.current = null;
     }
     audioTrackRef.current = null;
+    botSpeakingRef.current = false;
+    botAudioSeenRef.current = false;
   };
 
   const reportWebRTCFailure = (message) => {
     stopWebRTCAudioWatchdog();
+    stopHeartbeatWatchdog();
     clearAudioOutput();
     setStatus("disconnected");
     setIsMicMuted(false);
@@ -50,6 +80,8 @@ export default function App() {
   const startWebRTCAudioWatchdog = (track) => {
     stopWebRTCAudioWatchdog();
     audioTrackRef.current = track;
+    lastBotAudioRef.current = Date.now();
+    botAudioSeenRef.current = false;
 
     const reportIfStillMuted = () => {
       if (audioTrackRef.current?.muted) {
@@ -76,6 +108,20 @@ export default function App() {
     audioWatchdogRef.current = window.setInterval(() => {
       if (track.readyState === "ended") {
         reportWebRTCFailure("WebRTC audio ended. The agent connection was closed.");
+        return;
+      }
+
+      // Only check for silent received audio while the bot is expected to speak.
+      // This avoids treating a normal pause between interview questions as an error.
+      if (
+        botSpeakingRef.current &&
+        botAudioSeenRef.current &&
+        Date.now() - lastBotAudioRef.current > 10000
+      ) {
+        setServiceState("tts", "unavailable");
+        reportWebRTCFailure(
+          "WebRTC received no agent audio for 10 seconds. The agent connection was closed."
+        );
       }
     }, 2000);
   };
@@ -94,11 +140,11 @@ export default function App() {
     setStatus("disconnected");
     setIsMicMuted(false);
     setTranscript([]);
-    setServiceHealth({ stt: "disconnected", gemini: "disconnected", tts: "disconnected" });
+    setServiceHealth({ backend: "disconnected", stt: "disconnected", gemini: "disconnected", tts: "disconnected" });
   };
 
   const resetServiceHealth = () => {
-    setServiceHealth({ stt: "waiting", gemini: "waiting", tts: "waiting" });
+    setServiceHealth({ backend: "waiting", stt: "waiting", gemini: "waiting", tts: "waiting" });
   };
 
   const setServiceState = (service, state) => {
@@ -115,6 +161,7 @@ export default function App() {
           setStatus("connected");
           setError("");
           resetServiceHealth();
+          startHeartbeatWatchdog();
         },
         onDisconnected: () => {
           clearDisconnectedSession();
@@ -138,6 +185,13 @@ export default function App() {
                 "The browser blocked assistant audio. Click Connect again or allow audio playback."
               );
             });
+          }
+        },
+        onClientBotAudioLevel: (level) => {
+          if (Number(level) > 0.01) {
+            lastBotAudioRef.current = Date.now();
+            botAudioSeenRef.current = true;
+            setServiceState("tts", "healthy");
           }
         },
         onUserInput: (data) => {
@@ -164,9 +218,25 @@ export default function App() {
           }
         },
         onBotLlmStarted: () => setServiceState("gemini", "working"),
-        onBotTtsStarted: () => setServiceState("tts", "working"),
-        onBotTtsStopped: () => setServiceState("tts", "healthy"),
+        onBotTtsStarted: () => {
+          botSpeakingRef.current = true;
+          setServiceState("tts", "working");
+        },
+        onBotTtsStopped: () => {
+          botSpeakingRef.current = false;
+          setServiceState("tts", "healthy");
+        },
+        onBotStartedSpeaking: () => {
+          botSpeakingRef.current = true;
+        },
+        onBotStoppedSpeaking: () => {
+          botSpeakingRef.current = false;
+        },
         onServerMessage: (data) => {
+          if (data?.event === "heartbeat") {
+            lastHeartbeatRef.current = Date.now();
+            setServiceState("backend", "healthy");
+          }
           if (data?.event === "session_id" && data?.session_id) {
             setSessionId(data.session_id);
           }
@@ -216,6 +286,7 @@ export default function App() {
 
     return () => {
       stopWebRTCAudioWatchdog();
+      stopHeartbeatWatchdog();
       clearAudioOutput();
       client.disconnect().catch(() => {});
     };
@@ -337,6 +408,7 @@ export default function App() {
       <section className="health-box" aria-label="Service health">
         <strong>Service health</strong>
         <span>WebRTC: {status}</span>
+        <span>Backend: {serviceHealth.backend}</span>
         <span>STT: {serviceHealth.stt}</span>
         <span>Gemini: {serviceHealth.gemini}</span>
         <span>TTS: {serviceHealth.tts}</span>
