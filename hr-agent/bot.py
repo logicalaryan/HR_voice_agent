@@ -185,6 +185,20 @@ async def build_pipeline(
                         },
                     }
                 ),
+                OutputTransportMessageFrame(
+                    message={
+                        "label": "rtvi-ai",
+                        "type": "server-message",
+                        "data": {
+                            "event": "service_health",
+                            "services": {
+                                "stt": "ready",
+                                "gemini": "ready",
+                                "tts": "ready",
+                            },
+                        },
+                    }
+                ),
                 LLMRunFrame(),
             ]
         )
@@ -220,6 +234,23 @@ async def build_pipeline(
     @task.event_handler("on_pipeline_error")
     async def on_pipeline_error(task, frame):
         logger.error(f"Pipeline error: {frame}")
+        await task.queue_frames(
+            [
+                OutputTransportMessageFrame(
+                    message={
+                        "label": "rtvi-ai",
+                        "type": "error",
+                        "data": {
+                            "error": "The voice pipeline reported an internal error.",
+                            "message": "The voice pipeline reported an internal error.",
+                            "source": "pipeline",
+                            "retryable": True,
+                            "fatal": False,
+                        },
+                    }
+                )
+            ]
+        )
 
     return task, transport
 
