@@ -38,6 +38,7 @@ from prompts import HR_SYSTEM_PROMPT
 import resume_api  # noqa: F401 - registers the resume route with Pipecat's FastAPI app
 from schemas import HR_TOOLS
 from session_checkpoint import save_session_checkpoint
+from transcript_guard import DuplicateTranscriptGuard
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 DISCONNECT_GRACE_SECONDS = 5 * 60
@@ -126,6 +127,7 @@ async def build_pipeline(
         [
             transport.input(),
             stt,
+            DuplicateTranscriptGuard(),
             EnglishTranscriptGuard(),
             context_aggregator.user(),
             llm,
