@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import LLMRunFrame, OutputTransportMessageFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -19,6 +20,7 @@ from pipecat.runner.types import RunnerArguments, SmallWebRTCRunnerArguments
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.deepgram.tts import DeepgramTTSService
 from pipecat.services.google.llm import GoogleLLMService
+from pipecat.services.tts_service import TextAggregationMode
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
@@ -36,6 +38,7 @@ from prompts import HR_SYSTEM_PROMPT
 import resume_api  # noqa: F401 - registers the resume route with Pipecat's FastAPI app
 from schemas import HR_TOOLS
 from session_checkpoint import save_session_checkpoint
+from transcript_guard import DuplicateTranscriptGuard
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 DISCONNECT_GRACE_SECONDS = 5 * 60
@@ -75,6 +78,7 @@ async def build_pipeline(
     tts = DeepgramTTSService(
         api_key=deepgram_api_key,
         sample_rate=24000,
+        text_aggregation_mode=TextAggregationMode.SENTENCE,
         settings=DeepgramTTSService.Settings(
             voice=(os.getenv("DEEPGRAM_TTS_VOICE") or "aura-2-thalia-en").strip(),
         ),
@@ -99,7 +103,9 @@ async def build_pipeline(
     context_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(),
+            vad_analyzer=SileroVADAnalyzer(
+                params=VADParams(stop_secs=0.5),
+            ),
         ),
     )
     timings: dict[str, object] = {
@@ -121,6 +127,7 @@ async def build_pipeline(
         [
             transport.input(),
             stt,
+            DuplicateTranscriptGuard(),
             EnglishTranscriptGuard(),
             context_aggregator.user(),
             llm,

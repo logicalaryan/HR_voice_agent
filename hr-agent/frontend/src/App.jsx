@@ -198,10 +198,18 @@ export default function App() {
           if (data?.final && data?.text?.trim()) {
             setError("");
             setServiceState("stt", "healthy");
-            setTranscript((prev) => [
-              ...prev,
-              { speaker: "Candidate", text: data.text.trim() },
-            ].slice(-100));
+            const text = data.text.trim();
+            const normalized = text.toLowerCase().replace(/\s+/g, " ");
+            setTranscript((prev) => {
+              const last = prev[prev.length - 1];
+              const lastNormalized = last?.text
+                ?.toLowerCase()
+                .replace(/\s+/g, " ");
+              if (last?.speaker === "Candidate" && lastNormalized === normalized) {
+                return prev;
+              }
+              return [...prev, { speaker: "Candidate", text }].slice(-100);
+            });
           }
         },
         onBotOutput: (data) => {
